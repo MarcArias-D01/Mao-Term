@@ -63,6 +63,8 @@ pub struct RendererOptions {
     /// (on Windows through DirectComposition) so the desktop / a system
     /// backdrop shows through; falls back to opaque if unsupported.
     pub opacity: f32,
+    /// Theme tint of a translucent background, 0–1 (see [`Renderer::set_tint`]).
+    pub tint: f32,
 }
 
 impl Default for RendererOptions {
@@ -71,6 +73,7 @@ impl Default for RendererOptions {
             high_performance: false,
             vsync: true,
             opacity: 1.0,
+            tint: 1.0,
         }
     }
 }
@@ -109,6 +112,8 @@ pub struct Renderer {
     srgb: bool,
     /// Effective background opacity (1 if the surface has no alpha).
     opacity: f32,
+    /// Theme tint of the translucent background (0–1).
+    tint: f32,
     quads: QuadPipeline,
     images: ImagePipeline,
     text: Text,
@@ -260,6 +265,7 @@ impl Renderer {
             surface_target: Box::new(move || window.clone().into()),
             srgb: config.format.is_srgb(),
             opacity,
+            tint: options.tint.clamp(0.0, 1.0),
             surface,
             device,
             queue,
@@ -368,6 +374,13 @@ impl Renderer {
         // Applied when quads are collected: no row needs rebuilding.
         self.opacity = opacity.clamp(0.0, 1.0);
         true
+    }
+
+    /// How the translucent background is colored: 0 = plain opacity (theme
+    /// color × opacity), 1 = full theme color added over the dimmed desktop
+    /// (premultiplied "luminous" color: dark backdrops keep the theme color).
+    pub fn set_tint(&mut self, tint: f32) {
+        self.tint = tint.clamp(0.0, 1.0);
     }
 
     /// Places grid `id` (created on first use) at `origin` with the given size in
@@ -553,9 +566,12 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let [r, g, b, _] = color::to_target(background, self.srgb);
-        // Premultiplied clear: the backdrop shows through the background.
+        // Premultiplied clear: the backdrop, dimmed by `1 - a`, shows through.
+        // The color goes from `theme × a` (plain opacity, tint 0) to the full
+        // theme color (tint 1): result = color + (1 - a) × desktop.
         let a = self.opacity;
-        let (r, g, b) = (r * a, g * a, b * a);
+        let k = a + (1.0 - a) * self.tint;
+        let (r, g, b) = (r * k, g * k, b * k);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {

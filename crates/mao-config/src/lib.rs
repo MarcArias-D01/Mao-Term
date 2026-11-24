@@ -280,6 +280,10 @@ pub struct WindowConfig {
     pub decorations: Decorations,
     /// Background opacity, 0–1 (below 1 the desktop / backdrop shows through).
     pub opacity: f32,
+    /// How the translucent background is colored, 0–1. 0 = plain opacity (the
+    /// theme color fades with it); 1 = the theme color is added over the dimmed
+    /// desktop, so dark areas behind the window keep the exact theme color.
+    pub tint: f32,
     /// Windows 11 material behind a translucent window.
     pub backdrop: Backdrop,
 }
@@ -313,6 +317,7 @@ impl Default for WindowConfig {
                 Decorations::System
             },
             opacity: if cfg!(windows) { 0.78 } else { 1.0 },
+            tint: 1.0,
             backdrop: Backdrop::Acrylic,
         }
     }
@@ -437,6 +442,7 @@ pub const CONFIG_TEMPLATE: &str = r##"# Mao-Term configuration. Every value belo
 # Defaults below are for Windows (on Linux: decorations = "system", opacity = 1.0):
 ## decorations = "custom"     # own title bar ("system" = the OS one)
 ## opacity = 0.78             # background opacity, 1.0 = solid
+# tint = 1.0                  # 1 = keep the theme color over the desktop, 0 = plain opacity (light themes: lower it)
 
 # [terminal]
 # scrollback = 10000

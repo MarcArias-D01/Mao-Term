@@ -12,6 +12,7 @@ pub enum Key {
     Font,
     FontSize,
     Opacity,
+    Tint,
     Backdrop,
     TitleBar,
     InputPosition,
@@ -62,6 +63,7 @@ pub enum Change {
     SetFont(String),
     FontSize(f32),
     Opacity(f32),
+    Tint(f32),
     Backdrop(Backdrop),
     TitleBar(Decorations),
     InputPosition(InputPosition),
@@ -132,6 +134,18 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
                 step: 0.02,
                 value: config.window.opacity,
                 label: format!("{:.0}%", config.window.opacity * 100.0),
+            },
+        ),
+        row(
+            Key::Tint,
+            "Theme tint",
+            "Color of the glass: 100% keeps the theme color over the desktop, 0% is plain opacity.",
+            Control::Slider {
+                min: 0.0,
+                max: 1.0,
+                step: 0.05,
+                value: config.window.tint,
+                label: format!("{:.0}%", config.window.tint * 100.0),
             },
         ),
         row(
@@ -232,6 +246,7 @@ impl Row {
         Some(match self.key {
             Key::FontSize => Change::FontSize(value),
             Key::Opacity => Change::Opacity(value),
+            Key::Tint => Change::Tint(value),
             Key::Padding => Change::Padding(value),
             _ => return None,
         })

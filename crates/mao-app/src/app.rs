@@ -237,7 +237,10 @@ impl App {
         let t = Instant::now();
         let window = Arc::new(event_loop.create_window(attributes)?);
         if translucent {
-            crate::platform::extend_backdrop(&window);
+            crate::platform::set_backdrop(&window, win_cfg.backdrop);
+            if custom_frame {
+                crate::platform::hide_native_caption(&window);
+            }
         }
         tracing::debug!(ms = t.elapsed().as_millis(), "startup: window created");
         let size = window.inner_size();
@@ -254,6 +257,7 @@ impl App {
             },
             RendererOptions {
                 opacity: self.config.window.opacity,
+                tint: self.config.window.tint,
                 ..RendererOptions::default()
             },
         )?;
@@ -2867,6 +2871,11 @@ impl App {
                 config.window.opacity = v;
                 w.renderer.set_opacity(v);
                 save("window", "opacity", Value::Float(f64::from(v)));
+            }
+            Change::Tint(v) => {
+                config.window.tint = v;
+                w.renderer.set_tint(v);
+                save("window", "tint", Value::Float(f64::from(v)));
             }
             Change::Backdrop(b) => {
                 config.window.backdrop = b;
