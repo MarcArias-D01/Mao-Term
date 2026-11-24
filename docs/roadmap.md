@@ -116,6 +116,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Document header: *Preview \| Source* segmented control, *Wrap* toggle, *Default app ↗*, close button.
 - ✅ Maō, the mascot ([spec](specs/mascot.md)): peeks out when a command of ≥ 10 s finishes (✓/✗, duration, exit code, tab), quips for `rm -rf`/`git push --force`/`sudo`, *Summon Maō* in the palette; Settings toggle. Timer only while he is out (idle CPU 0%).
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
+- ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).
 - ⬜ Click in the input box to move the caret; multi-line input.
 

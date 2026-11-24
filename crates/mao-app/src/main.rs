@@ -73,4 +73,24 @@ fn init_logging() {
             .init(),
         _ => builder.init(),
     }
+    // Release builds have no console: a panic would vanish without a trace, so
+    // it also goes to `<data dir>/crash.log` (last panic only).
+    let crash_log = mao_config::data_dir().map(|d| d.join("crash.log"));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let report = format!(
+            "{} panic in thread '{}': {info}\n{}\n",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            thread.name().unwrap_or("?"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        tracing::error!("{report}");
+        if let Some(path) = &crash_log {
+            let _ = std::fs::write(path, &report);
+        }
+        default_hook(info);
+    }));
 }
