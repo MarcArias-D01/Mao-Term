@@ -2377,7 +2377,10 @@ impl Win {
                     let mut rect = base;
                     let mut grid_rect = None;
                     // Rows of output (the rest of the screen is empty).
-                    let mut used = pane.terminal.cursor_position().map_or(0, |(r, _)| r + 1);
+                    let mut used = rows_in_use(
+                        pane.terminal.cursor_position().map(|(r, _)| r),
+                        usize::from(pane.terminal.size().rows),
+                    );
                     if editing {
                         if let Some((row, _)) = pane.terminal.cursor_position() {
                             let start = pane.terminal.wrapped_start(row);
@@ -2992,6 +2995,13 @@ fn spawn_terminal(
 }
 
 /// A folder for display, with the home folder as `~`.
+/// Rows of the viewport holding output, for aligning short output above the
+/// input box. `cursor_row` is `None` when the cursor is below the viewport
+/// (scrolled back into history): the screen is then full, nothing to align.
+fn rows_in_use(cursor_row: Option<usize>, rows: usize) -> usize {
+    cursor_row.map_or(rows, |r| (r + 1).min(rows))
+}
+
 fn short_path(p: &std::path::Path) -> String {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     if let Some(home) = home
@@ -3098,5 +3108,20 @@ fn to_cursor(c: mao_terminal::CursorView) -> mao_render::Cursor {
         },
         color: c.color,
         wide: c.wide,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows_in_use;
+
+    #[test]
+    fn output_rows_follow_the_cursor() {
+        // Short output: only the rows down to the cursor.
+        assert_eq!(rows_in_use(Some(4), 25), 5);
+        assert_eq!(rows_in_use(Some(24), 25), 25);
+        // Scrolled back: the cursor is below the viewport, the screen is full
+        // (it used to count 0 rows and push the history off the screen).
+        assert_eq!(rows_in_use(None, 25), 25);
     }
 }
