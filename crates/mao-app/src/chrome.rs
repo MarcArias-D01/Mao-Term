@@ -90,9 +90,10 @@ pub struct Layout {
     pub window_buttons: Vec<(WindowButton, Rect)>,
 }
 
-/// Height of the sidebar header (panel title + folder name).
+/// Height of the sidebar header: panel title (in the title-bar strip, level
+/// with the tabs) + folder name.
 fn sidebar_header(m: &Metrics) -> f32 {
-    m.px(62.0)
+    m.tab_bar + m.px(26.0)
 }
 
 impl Layout {
@@ -106,15 +107,17 @@ impl Layout {
         let full = Rect::new(0.0, 0.0, window.0 as f32, window.1 as f32);
         let (body, status) = full.split_bottom(m.status_bar);
 
-        // The tab bar spans the whole window so its buttons stay put when the
-        // sidebar opens or closes; the sidebar sits below it.
-        let (tab_bar, mut rest) = body.split_top(m.tab_bar);
+        // The sidebar runs the full height (top of the window to the status
+        // bar); the tab bar starts at its right edge. Panel and window buttons
+        // are right-aligned, so they stay put when the sidebar opens or closes.
+        let mut main = body;
         let sidebar = sidebar_width.map(|w| {
-            let w = w.min((rest.w - m.px(200.0)).max(0.0)).round();
-            let r = Rect::new(rest.x, rest.y, w, rest.h);
-            rest = Rect::new(r.right(), rest.y, (rest.w - w).max(0.0), rest.h);
+            let w = w.min((main.w - m.px(200.0)).max(0.0)).round();
+            let r = Rect::new(main.x, main.y, w, main.h);
+            main = Rect::new(r.right(), main.y, (main.w - w).max(0.0), main.h);
             r
         });
+        let (tab_bar, rest) = main.split_top(m.tab_bar);
         let sidebar_rows = sidebar.map_or_else(Rect::default, |r| {
             let (_, rows) = r.split_top(sidebar_header(m));
             rows
@@ -524,6 +527,10 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
             return Hit::SidebarEdge;
         }
         if sb.contains(x, y) {
+            // Its top strip is part of the custom title bar: drag the window.
+            if m.window_buttons && y < sb.y + m.tab_bar {
+                return Hit::TitleBar;
+            }
             if layout.sidebar_rows.contains(x, y) {
                 let row = ((y - layout.sidebar_rows.y) / m.row) as usize;
                 match sidebar.panel {
@@ -890,7 +897,13 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
     let mut t = text(
         KEY_SIDEBAR,
         title,
-        Rect::new(r.x + pad, r.y + m.px(4.0), r.w - 2.0 * pad, m.px(28.0)),
+        // Centered in the title-bar strip, level with the tabs.
+        Rect::new(
+            r.x + pad,
+            r.y + ((m.tab_bar - m.px(28.0)) / 2.0).round(),
+            r.w - 2.0 * pad,
+            m.px(28.0),
+        ),
         m.ui_text * 0.85,
         c.dim,
         Align::Left,
@@ -902,7 +915,7 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
         let mut t = text(
             KEY_SIDEBAR | 2,
             label,
-            Rect::new(r.x + pad, r.y + m.px(32.0), r.w - 2.0 * pad, m.px(26.0)),
+            Rect::new(r.x + pad, r.y + m.tab_bar, r.w - 2.0 * pad, m.px(26.0)),
             m.ui_text,
             c.fg,
             Align::Left,
@@ -952,7 +965,7 @@ fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
     let mut t = text(
         KEY_SIDEBAR | 2,
         format!("{root_name}{suffix}"),
-        Rect::new(r.x + pad, r.y + m.px(32.0), r.w - 2.0 * pad, m.px(26.0)),
+        Rect::new(r.x + pad, r.y + m.tab_bar, r.w - 2.0 * pad, m.px(26.0)),
         m.ui_text,
         c.fg,
         Align::Left,
@@ -2058,11 +2071,14 @@ mod tests {
         assert_eq!(l.tabs[0].x, 0.0);
         assert!(l.plus.right() <= buttons[0].x);
         let with_sidebar = Layout::new((1000, 600), &m, 1, Some(250.0));
+        // Full height on the left; tabs start at its right edge.
         assert_eq!(
             with_sidebar.sidebar,
-            Some(Rect::new(0.0, 36.0, 250.0, 540.0))
+            Some(Rect::new(0.0, 0.0, 250.0, 576.0))
         );
-        assert_eq!(with_sidebar.content.x, 250.0);
+        assert_eq!(with_sidebar.tab_bar, Rect::new(250.0, 0.0, 750.0, 36.0));
+        assert_eq!(with_sidebar.tabs[0].x, 250.0);
+        assert_eq!(with_sidebar.content, Rect::new(250.0, 36.0, 750.0, 540.0));
         // The buttons don't move when the sidebar opens.
         assert_eq!(with_sidebar.activity_buttons, l.activity_buttons);
     }

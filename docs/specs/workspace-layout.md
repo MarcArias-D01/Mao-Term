@@ -14,7 +14,7 @@ Open several terminals (and documents) effortlessly, organize them in tabs and p
 - **Tabs**: create, close, reorder (drag), rename, duplicate (same cwd), activity/bell indicator.
 - **Splits**: binary tree per tab; split right/down, resize by dragging, close, temporarily maximize a pane.
 - **Panes**: `Terminal` or `Document`. A new pane inherits the cwd of the focused pane.
-- **Panel buttons** in the tab bar: small rounded Files, Agents, Monitor, Settings buttons at the right end, before the window buttons (with badges: number of agents, system alerts). The tab bar spans the full window width; the sidebar opens below it.
+- **Panel buttons** in the tab bar: small rounded Files, Agents, Monitor, Settings buttons at the right end, before the window buttons (with badges: number of agents, system alerts). The sidebar runs the full height on the left (top of the window to the status bar, its title level with the tabs; its top strip drags the window); the tab bar starts at its right edge. Panel and window buttons are right-aligned, so they never move.
 - **Sidebar**: shows the active panel, resizable, collapsible; remembers its width.
 - **Status bar**: cwd, git branch, compact CPU/RAM, agent count.
 - **Command palette**: fuzzy search over all registered actions + their shortcuts.
