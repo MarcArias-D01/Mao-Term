@@ -17,6 +17,7 @@ pub enum Key {
     InputPosition,
     Editor,
     Suggestions,
+    Mascot,
     Padding,
     ConfigFile,
     ThemesFolder,
@@ -66,6 +67,7 @@ pub enum Change {
     InputPosition(InputPosition),
     Editor(bool),
     Suggestions(bool),
+    Mascot(bool),
     Padding(f32),
     OpenConfigFile,
     OpenThemesFolder,
@@ -177,6 +179,12 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
             Control::Toggle(config.input.suggestions),
         ),
         row(
+            Key::Mascot,
+            "Maō",
+            "The mascot peeks out when a long command finishes.",
+            Control::Toggle(config.mascot.enabled),
+        ),
+        row(
             Key::Padding,
             "Padding",
             "Space around the text, in pixels.",
@@ -285,6 +293,7 @@ impl Row {
         Some(match self.key {
             Key::Editor => Change::Editor(on),
             Key::Suggestions => Change::Suggestions(on),
+            Key::Mascot => Change::Mascot(on),
             _ => return None,
         })
     }

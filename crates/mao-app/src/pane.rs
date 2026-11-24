@@ -73,6 +73,8 @@ pub struct Pane {
     pub input_drawn: Option<Rect>,
     /// The command line running now (submitted from the editor).
     pub running: Option<String>,
+    /// When the running command started (OSC 133;C), to time it.
+    pub command_started: Option<Instant>,
     /// Git branch of `cwd`, cached: (cwd it was read for, branch).
     git: Option<(PathBuf, Option<String>)>,
     mouse: PaneMouse,
@@ -99,6 +101,7 @@ impl Pane {
             input_rect: None,
             input_drawn: None,
             running: None,
+            command_started: None,
             git: None,
             mouse: PaneMouse::default(),
             buf: Vec::with_capacity(16),

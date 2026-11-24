@@ -10,7 +10,7 @@ use glyphon::{
 
 use crate::color::to_target;
 use crate::grid::Rgb8;
-use crate::quad::push_quad;
+use crate::quad::push_rounded_quad;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Align {
@@ -27,6 +27,8 @@ pub struct UiRect {
     pub w: f32,
     pub h: f32,
     pub color: Rgb8,
+    /// Corner radius in pixels (0 = square).
+    pub radius: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,7 +94,19 @@ impl UiFrame {
     }
 
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb8) {
-        self.rects.push(UiRect { x, y, w, h, color });
+        self.rounded_rect(x, y, w, h, color, 0.0);
+    }
+
+    /// A rectangle with rounded corners (`radius` in pixels).
+    pub fn rounded_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgb8, radius: f32) {
+        self.rects.push(UiRect {
+            x,
+            y,
+            w,
+            h,
+            color,
+            radius,
+        });
     }
 }
 
@@ -172,7 +186,7 @@ impl UiLayer {
                 if level == 0 {
                     color[3] = opacity;
                 }
-                push_quad(quads, r.x, r.y, r.w, r.h, color);
+                push_rounded_quad(quads, r.x, r.y, r.w, r.h, color, r.radius);
             }
         }
         for c in self.cache.values_mut() {

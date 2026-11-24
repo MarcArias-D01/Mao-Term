@@ -48,6 +48,7 @@ pub struct Config {
     pub shell: ShellConfig,
     pub input: InputConfig,
     pub agents: AgentsConfig,
+    pub mascot: MascotConfig,
     /// The resolved colors (theme + overrides), filled in when loading.
     #[serde(skip)]
     pub palette: ThemeConfig,
@@ -222,6 +223,25 @@ impl Default for InputConfig {
             editor: true,
             suggestions: true,
             position: InputPosition::Bottom,
+        }
+    }
+}
+
+/// Maō, the mascot (docs/specs/mascot.md).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MascotConfig {
+    /// He peeks out when a long command finishes (and on a few other occasions).
+    pub enabled: bool,
+    /// Commands shorter than this (seconds) don't call him.
+    pub min_seconds: f32,
+}
+
+impl Default for MascotConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_seconds: 10.0,
         }
     }
 }
@@ -431,6 +451,10 @@ pub const CONFIG_TEMPLATE: &str = r##"# Mao-Term configuration. Every value belo
 # editor = true               # Mao-Term's own line editor at the prompt
 # suggestions = true          # history ghost text
 # position = "bottom"         # "bottom" (input box under the output, like Warp) or "inline"
+
+# [mascot]
+# enabled = true              # Maō peeks out when a long command finishes
+# min_seconds = 10.0          # shorter commands don't call him
 
 # Extra AI agents for the agents panel (built-in: Claude Code, opencode, Codex,
 # Gemini CLI, Aider, Cursor Agent, Goose, Amp, Copilot CLI). Example:

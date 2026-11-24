@@ -15,7 +15,7 @@ use mao_ui::{Divider, PaneId, Rect, SplitDir};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, Window, WindowId};
@@ -28,6 +28,7 @@ use crate::chrome::{
 use crate::docpane::{DocButton, DocColors, DocPane};
 use crate::editor::{Ctx, Outcome};
 use crate::input;
+use crate::mascot;
 use crate::overlay::{self, OverlayColors};
 use crate::palette::Palette;
 use crate::pane::{Pane, ShellState, grid_for};
@@ -145,6 +146,15 @@ struct Win {
     detectors: Arc<Vec<mao_agents::Detector>>,
     /// Clickable geometry of the sidebar panels (last frame).
     panel_hits: crate::panels::PanelHits,
+    /// Maō, the mascot, and where he was drawn last frame.
+    mascot: crate::mascot::Mascot,
+    mascot_place: Option<crate::mascot::Placement>,
+    /// The frame he asked for (a timer is set only while he is out).
+    mascot_due: Option<Instant>,
+    mascot_enabled: bool,
+    mascot_min: std::time::Duration,
+    /// Testing aid (`MAO_DEBUG_SUBMIT`): a line the editor submits at the first prompt.
+    debug_submit: Option<String>,
 }
 
 pub struct App {
@@ -316,6 +326,12 @@ impl App {
             sampler: None,
             detectors: Arc::new(detectors(&self.config)),
             panel_hits: crate::panels::PanelHits::default(),
+            mascot: crate::mascot::Mascot::default(),
+            mascot_place: None,
+            mascot_due: None,
+            mascot_enabled: self.config.mascot.enabled,
+            mascot_min: std::time::Duration::from_secs_f32(self.config.mascot.min_seconds.max(0.0)),
+            debug_submit: std::env::var("MAO_DEBUG_SUBMIT").ok(),
         };
         win.new_tab(&self.config)?;
         tracing::debug!(ms = t.elapsed().as_millis(), "startup: shell spawned");
@@ -1111,6 +1127,22 @@ impl Win {
                 }
                 Err(e) => tracing::error!("cannot create the config file: {e}"),
             },
+            Action::SummonMascot => {
+                if let Some(tab) = self.ws.active_tab() {
+                    let seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos() as u64 / 1000);
+                    let line = crate::mascot::greeting(seed).to_owned();
+                    self.mascot.show(
+                        tab.focused,
+                        crate::mascot::Mood::Idle,
+                        vec![line],
+                        crate::mascot::HOLD_SUMMON,
+                        Instant::now(),
+                    );
+                    self.window.request_redraw();
+                }
+            }
             Action::Quit => return Flow::Quit,
         }
         Flow::Continue
@@ -1294,9 +1326,22 @@ impl Win {
         pane.editor = crate::editor::PromptEditor::default();
         pane.shell = ShellState::Running;
         pane.running = (!line.trim().is_empty()).then(|| line.trim().to_owned());
+        // Timed from here: PowerShell and bash don't send OSC 133;C.
+        pane.command_started = pane.running.is_some().then(Instant::now);
         pane.terminal.scroll_to_bottom();
         pane.terminal.clear_selection();
         pane.terminal.write(format!("{line}\r").into_bytes());
+        if self.mascot_enabled
+            && let Some(quip) = mascot::quip(line)
+        {
+            self.mascot.show(
+                id,
+                mascot::Mood::Thinking,
+                vec![quip.to_owned()],
+                mascot::HOLD_QUIP,
+                Instant::now(),
+            );
+        }
         self.window.request_redraw();
     }
 
@@ -1512,6 +1557,73 @@ impl Win {
         }
     }
 
+    /// Whether a shell mark calls Maō: (pane to peek out of, mood, lines, how long).
+    /// Also times commands (`CommandStart` → `CommandEnd`).
+    fn mascot_call(
+        &mut self,
+        pane_id: PaneId,
+        tab_index: Option<usize>,
+        event: &mao_terminal::ShellEvent,
+    ) -> Option<(PaneId, mascot::Mood, Vec<String>, std::time::Duration)> {
+        use mao_terminal::ShellEvent;
+        let now = Instant::now();
+        let elsewhere = tab_index != Some(self.ws.active);
+        let focused = self.ws.active_tab().map(|t| t.focused);
+        let pane = self.ws.panes.get_mut(&pane_id)?;
+        match event {
+            ShellEvent::CommandStart => {
+                // Commands typed straight to the shell (fish sends this mark);
+                // the editor already stamped the ones it submitted.
+                pane.command_started.get_or_insert(now);
+                None
+            }
+            ShellEvent::CommandEnd(code) => {
+                let took = now.saturating_duration_since(pane.command_started.take()?);
+                if !self.mascot_enabled || took < self.mascot_min {
+                    return None;
+                }
+                let tab = tab_index.filter(|_| elsewhere).map(|i| i + 1);
+                let (mood, lines) = mascot::finished(pane.running.as_deref(), *code, took, tab);
+                let anchor = if elsewhere { focused? } else { pane_id };
+                Some((anchor, mood, lines, mascot::HOLD_FINISHED))
+            }
+            _ => None,
+        }
+    }
+
+    /// The part of a pane Maō peeks out of: above its input box. Falls back to
+    /// the focused pane when that one is not on screen.
+    fn mascot_area(&self, pane: PaneId) -> Option<Rect> {
+        let tab = self.ws.active_tab()?;
+        let rects = tab.layout(self.layout.content, self.metrics.gap);
+        let (id, r) = rects
+            .iter()
+            .find(|(id, _)| *id == pane)
+            .or_else(|| rects.iter().find(|(id, _)| *id == tab.focused))?;
+        let bottom = self
+            .ws
+            .panes
+            .get(id)
+            .and_then(|p| p.input_drawn)
+            .map_or(r.bottom(), |i| i.y);
+        Some(Rect::new(r.x, r.y, r.w, (bottom - r.y).max(0.0)))
+    }
+
+    /// Called before the event loop sleeps: redraws Maō when his frame is due,
+    /// and returns when to wake up for the next one (`None` = no timer).
+    fn mascot_tick(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let gone = self.mascot.update(now);
+        if gone {
+            self.mascot_place = None;
+        }
+        if gone || self.mascot_due.is_some_and(|due| now >= due) {
+            self.window.request_redraw();
+        }
+        self.mascot_due = self.mascot.next_wake(now);
+        self.mascot_due
+    }
+
     fn hit(&self) -> Hit {
         chrome::hit_test(
             self.cursor.x as f32,
@@ -1524,6 +1636,7 @@ impl Win {
                 context: self.context.as_ref(),
                 sidebar: &self.sidebar,
                 panel_hits: &self.panel_hits,
+                mascot: self.mascot_place.as_ref(),
                 settings: self
                     .settings
                     .as_ref()
@@ -1605,7 +1718,8 @@ impl Win {
             | Hit::SettingsClose
             | Hit::SettingsSegment(..)
             | Hit::SettingsControl(_)
-            | Hit::SidebarRow(_) => CursorIcon::Pointer,
+            | Hit::SidebarRow(_)
+            | Hit::Mascot => CursorIcon::Pointer,
             Hit::Settings | Hit::SettingsRow(_) => CursorIcon::Default,
             Hit::None | Hit::Palette | Hit::Sidebar | Hit::Context => CursorIcon::Default,
         };
@@ -1628,7 +1742,7 @@ impl Win {
             return;
         }
         if self.sidebar_resize {
-            let x = pos.x as f32 - self.layout.activity.right();
+            let x = pos.x as f32 - self.layout.tab_bar.x;
             self.sidebar.width =
                 (x / self.scale).clamp(crate::sidebar::MIN_WIDTH, crate::sidebar::MAX_WIDTH);
             self.relayout(config.terminal.padding);
@@ -1880,6 +1994,11 @@ impl Win {
             (Hit::Activity(Activity::Panel(panel)), MouseButton::Left) => {
                 let show = !(self.sidebar.visible && self.sidebar.panel == panel);
                 self.set_sidebar(config, show, panel);
+            }
+            (Hit::Mascot, MouseButton::Left) => {
+                self.mascot.dismiss();
+                self.mascot_place = None;
+                self.window.request_redraw();
             }
             (Hit::Activity(Activity::Settings), MouseButton::Left) => {
                 return self.run(config, Action::OpenSettings);
@@ -2178,7 +2297,17 @@ impl Win {
             }
             TerminalEvent::Shell(event) => {
                 tracing::trace!(pane = pane_id, ?event, "shell event");
-                pane.on_shell_event(event);
+                let call = self.mascot_call(pane_id, tab_index, &event);
+                let prompt_ready = event == mao_terminal::ShellEvent::PromptEnd;
+                if let Some(pane) = self.ws.panes.get_mut(&pane_id) {
+                    pane.on_shell_event(event);
+                }
+                if prompt_ready && let Some(line) = self.debug_submit.take() {
+                    self.submit(pane_id, &line);
+                }
+                if let Some((anchor, mood, lines, hold)) = call {
+                    self.mascot.show(anchor, mood, lines, hold, Instant::now());
+                }
                 self.update_title();
                 self.window.request_redraw();
             }
@@ -2476,9 +2605,35 @@ impl Win {
                 above,
             })
         });
+        // Maō hides behind menus and modal screens (they share his layer).
+        let now = Instant::now();
+        let covered = self.palette.is_some()
+            || self.settings.is_some()
+            || self.context.is_some()
+            || menu.is_some();
+        self.mascot_place = self
+            .mascot
+            .current
+            .as_ref()
+            .filter(|_| !covered)
+            .and_then(|a| {
+                Some(crate::mascot::place(
+                    a,
+                    self.mascot_area(a.pane)?,
+                    &self.metrics,
+                    now,
+                ))
+            });
+        let mascot = self
+            .mascot
+            .current
+            .as_ref()
+            .zip(self.mascot_place.as_ref())
+            .map(|(a, p)| (a, p, now));
         self.panel_hits = chrome::draw(
             &mut self.ui,
             &DrawState {
+                mascot,
                 settings: self
                     .settings
                     .as_ref()
@@ -2568,6 +2723,12 @@ impl ApplicationHandler<UserEvent> for App {
                 w.engine.set_executables(names);
             }
         }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Render on demand: a timer only while Maō is out (docs/specs/mascot.md).
+        let wake = self.win.as_mut().and_then(Win::mascot_tick);
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -2742,6 +2903,14 @@ impl App {
                 w.input_bottom = on && config.input.position == mao_config::InputPosition::Bottom;
                 w.relayout(config.terminal.padding);
                 save("input", "editor", Value::Bool(on));
+            }
+            Change::Mascot(on) => {
+                config.mascot.enabled = on;
+                w.mascot_enabled = on;
+                if !on {
+                    w.mascot.dismiss();
+                }
+                save("mascot", "enabled", Value::Bool(on));
             }
             Change::Suggestions(on) => {
                 config.input.suggestions = on;

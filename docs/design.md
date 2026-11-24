@@ -49,21 +49,21 @@ Dependency rules:
 ## Window structure
 
 ```
-┌──┬────────────┬─────────────────────────────────────────────┐
-│A │            │ [tab 1] [tab 2] [+]                          │
-│c │  Sidebar   ├──────────────────────┬──────────────────────┤
-│t │  (Files /  │                      │                      │
-│i │   Agents / │   Pane: Terminal     │   Pane: Terminal     │
-│v │   Monitor) │                      │   or Document        │
-│i │            │                      │                      │
-│t │            │  ┌ input editor ───┐ │                      │
-│y │            │  └ suggestions ────┘ │                      │
-├──┴────────────┴──────────────────────┴──────────────────────┤
+┌─────────────────────────────────────────────────────────────┐
+│ [tab 1] [tab 2] [+]                  (F)(A)(M)(⚙) │ _ □ × │
+├───────────────┬──────────────────────┬──────────────────────┤
+│               │                      │                      │
+│  Sidebar      │   Pane: Terminal     │   Pane: Terminal     │
+│  (Files /     │                      │   or Document        │
+│   Agents /    │                      │                      │
+│   Monitor)    │  ┌ input editor ───┐ │                      │
+│               │  └ suggestions ────┘ │                      │
+├───────────────┴──────────────────────┴──────────────────────┤
 │ status: cwd · git branch · CPU 12% · RAM 8.1/32 GB · agents: 2 │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-- **Activity bar** (left): Files, Agents, Monitor, Settings buttons. These are the buttons that open each panel.
+- **Panel buttons** (top bar, full window width): small rounded Files, Agents, Monitor and Settings buttons at the right end, before the window buttons. The bar spans the whole width so the buttons don't move when the sidebar opens.
 - **Sidebar**: shows the active panel; collapsible (`Ctrl+Shift+B`).
 - **Main area**: tabs; each tab is a split tree; each leaf is a *pane* (`Terminal` or `Document`).
 - **Status bar**: compact info, cheap to compute.

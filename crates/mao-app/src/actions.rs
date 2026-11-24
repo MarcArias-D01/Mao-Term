@@ -44,6 +44,7 @@ pub enum Action {
     FindInDocument,
     ReloadDocument,
     OpenDocumentExternally,
+    SummonMascot,
     Quit,
 }
 
@@ -90,6 +91,7 @@ impl Action {
             Self::FindInDocument => "Find in Document",
             Self::ReloadDocument => "Reload Document",
             Self::OpenDocumentExternally => "Open Document in Default App",
+            Self::SummonMascot => "Summon Maō",
             Self::Quit => "Quit Mao-Term",
         }
     }
@@ -136,7 +138,8 @@ impl Action {
             | Self::OpenDocumentExternally
             | Self::SelectTheme
             | Self::OpenSettingsFile
-            | Self::OpenThemesFolder => "",
+            | Self::OpenThemesFolder
+            | Self::SummonMascot => "",
         }
     }
 }
@@ -179,5 +182,6 @@ pub const PALETTE: &[Action] = &[
     Action::FindInDocument,
     Action::ReloadDocument,
     Action::OpenDocumentExternally,
+    Action::SummonMascot,
     Action::Quit,
 ];

@@ -18,7 +18,7 @@ A button that shows the machine's performance and health at a glance, without op
 - **Top processes**: top 10 by CPU or RAM, sortable; kill process with confirmation.
 - **System**: OS, uptime, battery (if present), temperatures if available.
 - **Status bar**: compact CPU % and RAM (can be disabled).
-- Configurable alert thresholds (e.g. RAM > 90%) → badge on the activity bar.
+- Configurable alert thresholds (e.g. RAM > 90%) → badge on the Monitor button.
 
 ## Out of scope
 

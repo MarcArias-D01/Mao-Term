@@ -7,7 +7,7 @@
 
 ## Goal
 
-An activity bar button that shows **which AI coding agents are running on the machine** (Claude Code, opencode, Codex, Gemini CLI, Aider…), where they are working and what they consume, with quick access to them.
+A panel button (top bar) that shows **which AI coding agents are running on the machine** (Claude Code, opencode, Codex, Gemini CLI, Aider…), where they are working and what they consume, with quick access to them.
 
 ## Scope
 
@@ -19,7 +19,7 @@ An activity bar button that shows **which AI coding agents are running on the ma
   - **Open terminal in its cwd**.
   - **Open the agent's sessions/logs folder** if known (e.g. `~/.claude/projects/…`).
   - **Kill process** (with confirmation).
-- Badge on the activity bar and counter in the status bar with the number of active agents.
+- Badge on the Agents button and counter in the status bar with the number of active agents.
 - Configurable detectors: users can add new agents without recompiling.
 
 ## Out of scope (v1)
@@ -77,7 +77,7 @@ match_exe = ["opencode", "opencode.exe"]
 - `mao-agents` works on `mao-sysmon`'s process list (one `sysinfo` refresh shared with the monitor). The cwd is read only for processes a detector accepts (reading it is slow on Windows).
 - Command-line patterns include the package folder (`@github/copilot/`), so editor-embedded runtimes (VS Code's `@github/copilot-sdk-…`) are not reported as CLI agents; the Claude desktop app is excluded by path.
 - "In Mao-Term": each pane's shell pid (from the PTY) is looked up among the agent's ancestors.
-- Sampling runs only while the agents or monitor panel is open (every 3 s with only the agents panel). The activity-bar badge and the status bar count are shown while it runs; a background mode for them (spec: every 10 s) is not implemented, to keep idle CPU at 0%.
+- Sampling runs only while the agents or monitor panel is open (every 3 s with only the agents panel). The Agents button badge and the status bar count are shown while it runs; a background mode for them (spec: every 10 s) is not implemented, to keep idle CPU at 0%.
 - Detectors: built-ins + `[[agents.detector]]` in the config (same name replaces a built-in); read at startup.
 
 ## Acceptance criteria

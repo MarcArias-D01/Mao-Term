@@ -72,7 +72,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 
 ## M4 — Sidebar + file tree 🟨
 
-- ✅ Activity bar (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons with plain fallbacks) and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
+- ✅ Panel buttons (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons with plain fallbacks) — since the pre-M7 polish, small rounded buttons in the full-width tab bar instead of a left activity bar — and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
 - ✅ `mao-fs`: listing on a worker thread, `.gitignore`-aware (toggle from the palette), natural sort, watchers only on visible folders with debounced re-listing. Closed sidebar = no threads, no watchers (measured: idle CPU 0%, +2 threads only while open).
 - ✅ Tree follows the focused pane's cwd; lazy expansion, keyboard navigation (arrows, Enter, `Ctrl+Enter` = cd/insert path, type-ahead), mouse wheel, scrollbar.
 - ✅ Actions: click previews a file in the document viewer, double click opens it (folders: `cd`), drag onto a terminal inserts the path (relative to the shell's folder when possible), context menu (open, open with default app, cd here, open in new tab, insert/copy path, copy relative path, reveal in file explorer).
@@ -99,7 +99,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 
 - ✅ `mao-sysmon`: sampler thread on `sysinfo`, only while a panel needs it (0% CPU otherwise), 60 s history, kill.
 - ✅ `mao-agents`: configurable detectors (Claude Code, opencode, Codex, Gemini CLI, Aider, Cursor Agent, Goose, Amp, Copilot CLI + `[[agents.detector]]`), root-process dedupe, child processes folded into the session, desktop/editor look-alikes excluded.
-- ✅ Agents panel: grouped by project, pid · uptime · CPU · memory, "tab N" when running in a Mao-Term pane (shell pid ancestry); click = go to pane / open a tab in its folder; context menu (go to pane, open in new tab, reveal, copy path/PID, sessions folder, kill with confirmation); activity bar badge.
+- ✅ Agents panel: grouped by project, pid · uptime · CPU · memory, "tab N" when running in a Mao-Term pane (shell pid ancestry); click = go to pane / open a tab in its folder; context menu (go to pane, open in new tab, reveal, copy path/PID, sessions folder, kill with confirmation); badge on the Agents button.
 - ✅ Monitor panel: CPU graph + per-core bars, memory graph, page file, network graph, disks, uptime/OS, top processes sortable by CPU/memory with kill.
 - ✅ Status bar: agents count, CPU and RAM while a sampling panel is open.
 - ⬜ Config hot reload (new detectors without restart); background counter mode.
@@ -112,7 +112,9 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Warp-style input box at the bottom of each pane (context line with folder, git branch and exit code; output above; live prompt hidden) — [ADR 0005](decisions/0005-bottom-input-box.md). `[input] position = "inline"` keeps the old overlay.
 - ✅ In-app settings screen with live controls, saved to `config.toml` keeping comments.
 - ✅ Glass look on Windows 11 (translucent background + Acrylic/Mica backdrop) and custom title bar (no OS caption; window buttons in the tab bar). Idle CPU still 0%.
+- ✅ Panel buttons moved from the left activity bar to the right end of the tab bar as small rounded buttons (renderer: rounded, antialiased UI rects).
 - ✅ Document header: *Preview \| Source* segmented control, *Wrap* toggle, *Default app ↗*, close button.
+- ✅ Maō, the mascot ([spec](specs/mascot.md)): peeks out when a command of ≥ 10 s finishes (✓/✗, duration, exit code, tab), quips for `rm -rf`/`git push --force`/`sudo`, *Summon Maō* in the palette; Settings toggle. Timer only while he is out (idle CPU 0%).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).
 - ⬜ Click in the input box to move the caret; multi-line input.
 

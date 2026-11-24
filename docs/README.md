@@ -23,6 +23,7 @@
 | [agents-panel](specs/agents-panel.md) | M6 | In progress |
 | [system-monitor](specs/system-monitor.md) | M6 | In progress |
 | [config-theming](specs/config-theming.md) | M0–M7 | In progress |
+| [mascot](specs/mascot.md) | Pre-M7 | Done (v1) |
 
 ## Decisions
 

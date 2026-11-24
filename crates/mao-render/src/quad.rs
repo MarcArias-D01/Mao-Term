@@ -1,12 +1,27 @@
-//! Instanced solid-color rectangles: cell backgrounds, cursor, underlines, UI rects.
+//! Instanced solid-color rectangles: cell backgrounds, cursor, underlines, UI rects
+//! (optionally with rounded corners).
 
-/// Floats per instance: pos (2) + size (2) + color (4).
-pub(crate) const FLOATS_PER_QUAD: usize = 8;
+/// Floats per instance: pos (2) + size (2) + color (4) + corner radius (1).
+pub(crate) const FLOATS_PER_QUAD: usize = 9;
 
 /// Appends one rectangle to an instance list. `color` is in the target's color space.
 pub(crate) fn push_quad(out: &mut Vec<f32>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]) {
+    push_rounded_quad(out, x, y, w, h, color, 0.0);
+}
+
+/// Like [`push_quad`] with corners rounded by `radius` pixels (antialiased).
+pub(crate) fn push_rounded_quad(
+    out: &mut Vec<f32>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: [f32; 4],
+    radius: f32,
+) {
     out.extend_from_slice(&[x, y, w, h]);
     out.extend_from_slice(&color);
+    out.push(radius);
 }
 
 pub(crate) struct QuadPipeline {
@@ -59,7 +74,12 @@ impl QuadPipeline {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x2,
+            1 => Float32x2,
+            2 => Float32x4,
+            3 => Float32
+        ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("quad pipeline"),
             layout: Some(&layout),

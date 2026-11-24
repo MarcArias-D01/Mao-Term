@@ -7,6 +7,7 @@ mod chrome;
 mod docpane;
 mod editor;
 mod input;
+mod mascot;
 mod overlay;
 mod palette;
 mod pane;

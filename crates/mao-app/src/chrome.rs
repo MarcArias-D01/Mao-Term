@@ -1,4 +1,4 @@
-//! Window chrome: activity bar, sidebar, tab bar, status bar, pane dividers,
+//! Window chrome: panel buttons, sidebar, tab bar, status bar, pane dividers,
 //! context menu and the command palette.
 //! Geometry (for hit-testing) and drawing (into a `UiFrame`).
 
@@ -25,7 +25,8 @@ pub struct Metrics {
     pub gap: f32,
     /// Padding inside each pane around the grid.
     pub pad: f32,
-    pub activity_bar: f32,
+    /// Side of the rounded panel buttons in the tab bar.
+    pub activity_button: f32,
     /// Height of a sidebar tree row.
     pub row: f32,
     /// We draw the title bar: minimize/maximize/close live in the tab bar.
@@ -44,7 +45,7 @@ impl Metrics {
             status_bar: px(24.0),
             gap: px(1.0).max(1.0),
             pad: px(padding),
-            activity_bar: px(46.0),
+            activity_button: px(28.0),
             row: px(24.0),
             window_buttons: false,
             resize_border: 0.0,
@@ -64,7 +65,7 @@ pub enum WindowButton {
     Close,
 }
 
-/// Buttons of the activity bar.
+/// Panel and settings buttons (rounded, in the tab bar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
     Panel(Panel),
@@ -74,7 +75,6 @@ pub enum Activity {
 /// Where things are in the window.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
-    pub activity: Rect,
     pub activity_buttons: Vec<(Activity, Rect)>,
     /// The sidebar, when open.
     pub sidebar: Option<Rect>,
@@ -106,30 +106,9 @@ impl Layout {
         let full = Rect::new(0.0, 0.0, window.0 as f32, window.1 as f32);
         let (body, status) = full.split_bottom(m.status_bar);
 
-        let activity = Rect::new(body.x, body.y, m.activity_bar.min(body.w), body.h);
-        let b = m.activity_bar;
-        let mut activity_buttons: Vec<(Activity, Rect)> =
-            [Panel::Files, Panel::Agents, Panel::Monitor]
-                .into_iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    (
-                        Activity::Panel(p),
-                        Rect::new(activity.x, activity.y + m.px(4.0) + i as f32 * b, b, b),
-                    )
-                })
-                .collect();
-        activity_buttons.push((
-            Activity::Settings,
-            Rect::new(activity.x, activity.bottom() - b - m.px(4.0), b, b),
-        ));
-
-        let mut rest = Rect::new(
-            activity.right(),
-            body.y,
-            (body.w - activity.w).max(0.0),
-            body.h,
-        );
+        // The tab bar spans the whole window so its buttons stay put when the
+        // sidebar opens or closes; the sidebar sits below it.
+        let (tab_bar, mut rest) = body.split_top(m.tab_bar);
         let sidebar = sidebar_width.map(|w| {
             let w = w.min((rest.w - m.px(200.0)).max(0.0)).round();
             let r = Rect::new(rest.x, rest.y, w, rest.h);
@@ -140,11 +119,11 @@ impl Layout {
             let (_, rows) = r.split_top(sidebar_header(m));
             rows
         });
+        let content = rest;
 
-        let (tab_bar, content) = rest.split_top(m.tab_bar);
         let plus_w = m.tab_bar;
         let mut window_buttons = Vec::new();
-        let mut buttons_w = 0.0;
+        let mut right = tab_bar.right();
         if m.window_buttons {
             let w = m.px(46.0);
             for (i, b) in [
@@ -158,10 +137,30 @@ impl Layout {
                 let x = tab_bar.right() - (3 - i) as f32 * w;
                 window_buttons.push((b, Rect::new(x, tab_bar.y, w, tab_bar.h)));
             }
-            // Leave some empty bar to grab the window by.
-            buttons_w = 3.0 * w + m.px(48.0);
+            right -= 3.0 * w;
         }
-        let available = (tab_bar.w - plus_w - m.px(8.0) - buttons_w).max(0.0);
+
+        // Panel buttons + settings, right-aligned before the window buttons.
+        let b = m.activity_button.min(tab_bar.h);
+        let step = b + m.px(4.0);
+        let by = tab_bar.y + ((tab_bar.h - b) / 2.0).round();
+        let group = [
+            Activity::Panel(Panel::Files),
+            Activity::Panel(Panel::Agents),
+            Activity::Panel(Panel::Monitor),
+            Activity::Settings,
+        ];
+        let group_x = right - m.px(10.0) - (group.len() as f32 * step - m.px(4.0));
+        let activity_buttons: Vec<(Activity, Rect)> = group
+            .into_iter()
+            .enumerate()
+            .map(|(i, a)| (a, Rect::new(group_x + i as f32 * step, by, b, b)))
+            .collect();
+
+        // Tabs fill the rest, leaving some empty bar to grab the window by.
+        let tabs_x = tab_bar.x;
+        let grab = if m.window_buttons { m.px(48.0) } else { 0.0 };
+        let available = (group_x - tabs_x - plus_w - m.px(8.0) - grab).max(0.0);
         let tab_w = if tab_count == 0 {
             0.0
         } else {
@@ -172,18 +171,17 @@ impl Layout {
         let mut tabs = Vec::with_capacity(tab_count);
         let mut closes = Vec::with_capacity(tab_count);
         for i in 0..tab_count {
-            let r = Rect::new(tab_bar.x + i as f32 * tab_w, tab_bar.y, tab_w, tab_bar.h);
+            let r = Rect::new(tabs_x + i as f32 * tab_w, tab_bar.y, tab_w, tab_bar.h);
             closes.push(Rect::new(r.right() - close_w, r.y, close_w, r.h));
             tabs.push(r);
         }
         let plus = Rect::new(
-            tab_bar.x + tab_count as f32 * tab_w,
+            tabs_x + tab_count as f32 * tab_w,
             tab_bar.y,
             plus_w,
             tab_bar.h,
         );
         Self {
-            activity,
             activity_buttons,
             sidebar,
             sidebar_rows,
@@ -410,6 +408,8 @@ pub enum Hit {
     MonitorSort(SortBy),
     /// A process row in the monitor.
     Process(u32),
+    /// Maō or his speech bubble.
+    Mascot,
 }
 
 /// What hit-testing needs to know about the window.
@@ -423,6 +423,8 @@ pub struct Scene<'a> {
     /// Panel geometry from the last frame.
     pub panel_hits: &'a PanelHits,
     pub settings: Option<(&'a SettingsView, &'a [Entry])>,
+    /// Where Maō is (last frame).
+    pub mascot: Option<&'a crate::mascot::Placement>,
 }
 
 pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
@@ -435,6 +437,7 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
         sidebar,
         panel_hits,
         settings: settings_view,
+        mascot,
     } = *scene;
     // Invisible resize border around an undecorated window.
     let b = m.resize_border;
@@ -472,6 +475,9 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
                 .map_or(Hit::Context, Hit::ContextItem);
         }
     }
+    if mascot.is_some_and(|p| p.contains(x, y)) {
+        return Hit::Mascot;
+    }
     // The palette (font/theme pickers) sits above the settings card.
     let palette_hit =
         palette.is_some_and(|p| PaletteGeometry::new(layout, m, p).frame.contains(x, y));
@@ -505,12 +511,12 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
                 .map_or(Hit::Palette, |r| Hit::PaletteRow(p.scroll + r));
         }
     }
-    if layout.activity.contains(x, y) {
-        return layout
-            .activity_buttons
-            .iter()
-            .find(|(_, r)| r.contains(x, y))
-            .map_or(Hit::None, |(a, _)| Hit::Activity(*a));
+    if let Some((a, _)) = layout
+        .activity_buttons
+        .iter()
+        .find(|(_, r)| r.contains(x, y))
+    {
+        return Hit::Activity(*a);
     }
     if let Some(sb) = layout.sidebar {
         let grab = m.px(4.0);
@@ -735,6 +741,12 @@ pub struct InputView {
 }
 
 pub struct DrawState<'a> {
+    /// Maō, when out, where, and the time to animate him at.
+    pub mascot: Option<(
+        &'a crate::mascot::Appearance,
+        &'a crate::mascot::Placement,
+        std::time::Instant,
+    )>,
     pub inputs: &'a [InputView],
     pub settings: Option<(&'a SettingsView, &'a [Entry])>,
     /// The window is maximized (custom title bar shows "restore").
@@ -758,18 +770,22 @@ pub struct DrawState<'a> {
 /// Draws the chrome; returns the panels' clickable geometry.
 pub fn draw(ui: &mut UiFrame, s: &DrawState<'_>) -> PanelHits {
     ui.clear();
-    draw_activity_bar(ui, s);
     let mut hits = PanelHits::default();
     if let Some(r) = s.layout.sidebar {
         hits = draw_sidebar(ui, s, r);
     }
     draw_tab_bar(ui, s);
+    draw_activity_buttons(ui, s);
     draw_docs(ui, s);
     draw_inputs(ui, s);
     draw_panes_decor(ui, s);
     draw_status(ui, s);
     // Floating things go on the top layer so they cover the text below them.
     let top = ui.top();
+    // Hidden by the app while a menu or popup shares this layer.
+    if let Some((a, p, now)) = s.mascot {
+        crate::mascot::draw(top, a, p, s.metrics, s.colors, now);
+    }
     if let Some(menu) = &s.menu {
         draw_menu(top, s, menu);
     }
@@ -796,18 +812,23 @@ pub(crate) fn icon(key: u64, glyph: &str, r: Rect, size: f32, color: Rgb8) -> Ui
     t
 }
 
-fn draw_activity_bar(ui: &mut UiFrame, s: &DrawState<'_>) {
+/// The rounded panel buttons (and settings) in the tab bar.
+fn draw_activity_buttons(ui: &mut UiFrame, s: &DrawState<'_>) {
     let (l, m, c) = (s.layout, s.metrics, s.colors);
-    let a = l.activity;
-    ui.rect(a.x, a.y, a.w, a.h, mix(c.chrome, [0, 0, 0], 0.18));
     let icons = if s.icons { &FONT_ICONS } else { &TEXT_ICONS };
+    let radius = m.px(7.0);
     for (i, (act, r)) in l.activity_buttons.iter().enumerate() {
         let active =
             matches!(act, Activity::Panel(p) if s.sidebar.visible && s.sidebar.panel == *p);
         let hovered = *s.hover == Hit::Activity(*act);
-        if active {
-            ui.rect(r.x, r.y + m.px(8.0), m.px(2.0), r.h - m.px(16.0), c.accent);
-        }
+        let fill = if active {
+            mix(c.chrome, c.accent, 0.28)
+        } else if hovered {
+            mix(c.chrome, c.fg, 0.14)
+        } else {
+            mix(c.chrome, c.fg, 0.06)
+        };
+        ui.rounded_rect(r.x, r.y, r.w, r.h, fill, radius);
         let glyph = match act {
             Activity::Panel(Panel::Files) => icons.files,
             Activity::Panel(Panel::Agents) => icons.agents,
@@ -816,22 +837,37 @@ fn draw_activity_bar(ui: &mut UiFrame, s: &DrawState<'_>) {
         };
         let color = if active || hovered { c.fg } else { c.dim };
         ui.texts
-            .push(icon(KEY_ACTIVITY | i as u64, glyph, *r, m.px(20.0), color));
+            .push(icon(KEY_ACTIVITY | i as u64, glyph, *r, m.px(15.0), color));
         // Number of agents running (known while the agents/monitor panel samples).
         let agents = s.sidebar.agents.entries.len();
         if *act == Activity::Panel(Panel::Agents) && agents > 0 && s.sidebar.interest().processes {
-            let d = m.px(14.0);
-            let b = Rect::new(r.right() - d - m.px(4.0), r.y + m.px(5.0), d, d);
-            ui.rect(b.x, b.y, b.w, b.h, c.accent);
-            ui.texts.push(text(
+            let d = m.px(13.0);
+            let b = Rect::new(r.right() - d + m.px(3.0), r.y - m.px(3.0), d, d);
+            // Top layer: the badge overhangs the button and must cover the icon.
+            let top = ui.top();
+            top.rounded_rect(b.x, b.y, b.w, b.h, c.accent, d / 2.0);
+            top.texts.push(text(
                 KEY_BADGE,
                 agents.min(99).to_string(),
                 b,
-                m.ui_text * 0.72,
+                m.ui_text * 0.68,
                 c.bg,
                 Align::Center,
             ));
         }
+    }
+    // Separator between the buttons and the window buttons.
+    if let (Some((_, last)), Some((_, min))) = (l.activity_buttons.last(), l.window_buttons.first())
+    {
+        let x = ((last.right() + min.x) / 2.0).round();
+        let h = (l.tab_bar.h * 0.45).round();
+        ui.rect(
+            x,
+            l.tab_bar.y + (l.tab_bar.h - h) / 2.0,
+            m.gap,
+            h,
+            c.divider,
+        );
     }
 }
 
@@ -2010,19 +2046,25 @@ mod tests {
     fn layout_splits_window() {
         let m = Metrics::new(1.0, 8.0);
         let l = Layout::new((1000, 600), &m, 3, None);
-        assert_eq!(l.activity, Rect::new(0.0, 0.0, 46.0, 576.0));
-        assert_eq!(l.tab_bar, Rect::new(46.0, 0.0, 954.0, 36.0));
+        assert_eq!(l.tab_bar, Rect::new(0.0, 0.0, 1000.0, 36.0));
         assert_eq!(l.status, Rect::new(0.0, 576.0, 1000.0, 24.0));
-        assert_eq!(l.content, Rect::new(46.0, 36.0, 954.0, 540.0));
+        assert_eq!(l.content, Rect::new(0.0, 36.0, 1000.0, 540.0));
+        // Panel buttons and settings together at the right end.
+        let buttons: Vec<Rect> = l.activity_buttons.iter().map(|(_, r)| *r).collect();
+        assert_eq!(buttons.len(), 4);
+        assert_eq!(buttons[3], Rect::new(1000.0 - 10.0 - 28.0, 4.0, 28.0, 28.0));
+        assert_eq!(buttons[0].x, buttons[3].x - 3.0 * 32.0);
         assert_eq!(l.tabs.len(), 3);
-        assert_eq!(l.tabs[0].x, 46.0);
-        assert_eq!(l.plus.x, 46.0 + 660.0);
+        assert_eq!(l.tabs[0].x, 0.0);
+        assert!(l.plus.right() <= buttons[0].x);
         let with_sidebar = Layout::new((1000, 600), &m, 1, Some(250.0));
         assert_eq!(
             with_sidebar.sidebar,
-            Some(Rect::new(46.0, 0.0, 250.0, 576.0))
+            Some(Rect::new(0.0, 36.0, 250.0, 540.0))
         );
-        assert_eq!(with_sidebar.content.x, 296.0);
+        assert_eq!(with_sidebar.content.x, 250.0);
+        // The buttons don't move when the sidebar opens.
+        assert_eq!(with_sidebar.activity_buttons, l.activity_buttons);
     }
 
     #[test]
