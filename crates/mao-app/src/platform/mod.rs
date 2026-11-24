@@ -3,6 +3,25 @@
 #[cfg(windows)]
 mod windows;
 
+/// The app icon for the window (title bar / Alt+Tab / taskbar).
+/// Windows: the `.ico` embedded in the exe by build.rs (every size, crisp).
+/// Elsewhere: a 64 px copy (Wayland ignores window icons; X11 uses it).
+pub fn app_icon() -> Option<winit::window::Icon> {
+    #[cfg(windows)]
+    let icon = {
+        use winit::platform::windows::IconExtWindows;
+        winit::window::Icon::from_resource(1, None)
+    };
+    #[cfg(not(windows))]
+    let icon = winit::window::Icon::from_rgba(
+        include_bytes!("../../assets/icon/mao-64.rgba").to_vec(),
+        64,
+        64,
+    );
+    icon.map_err(|e| tracing::debug!("app icon unavailable: {e}"))
+        .ok()
+}
+
 /// Our own title bar on a translucent window: keeps the OS from painting its
 /// caption (title, icon, buttons) behind ours, where it would show through.
 /// No-op elsewhere.

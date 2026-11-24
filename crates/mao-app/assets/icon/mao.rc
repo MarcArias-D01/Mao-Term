@@ -1,0 +1,3 @@
+// Windows resources of mao-term.exe (compiled by build.rs).
+// Ordinal 1: the app icon, also loaded at runtime for the window and taskbar.
+1 ICON "mao.ico"

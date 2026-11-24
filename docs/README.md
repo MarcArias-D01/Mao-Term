@@ -34,5 +34,6 @@
 | [0003](decisions/0003-portable-agent-docs.md) | AGENTS.md and skills in docs/, portable across agents | Accepted |
 | [0004](decisions/0004-document-viewer.md) | Document viewer: cell grid rendering, syntect, `mao open` over OSC | Accepted |
 | [0005](decisions/0005-bottom-input-box.md) | Warp-style input box at the bottom of the pane | Accepted |
+| [0006](decisions/0006-app-icon.md) | App icon: pixel-art source, embedded with `embed-resource` | Accepted |
 
 Spec statuses: `Draft` → `Approved` → `In progress` → `Done`.

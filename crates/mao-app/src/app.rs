@@ -207,13 +207,15 @@ impl App {
             .with_title("Mao-Term")
             .with_inner_size(LogicalSize::new(win_cfg.width, win_cfg.height))
             .with_decorations(!custom_frame)
-            .with_transparent(translucent);
+            .with_transparent(translucent)
+            .with_window_icon(crate::platform::app_icon());
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{
                 BackdropType, CornerPreference, WindowAttributesExtWindows,
             };
             let mut attributes = attributes
+                .with_taskbar_icon(crate::platform::app_icon())
                 .with_undecorated_shadow(true)
                 .with_corner_preference(CornerPreference::Round);
             if translucent {
