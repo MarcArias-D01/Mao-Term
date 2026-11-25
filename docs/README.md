@@ -24,6 +24,7 @@
 | [system-monitor](specs/system-monitor.md) | M6 | In progress |
 | [config-theming](specs/config-theming.md) | M0–M7 | In progress |
 | [mascot](specs/mascot.md) | Pre-M7 | Done (v1) |
+| [packaging](specs/packaging.md) | M7 | In progress |
 
 ## Decisions
 
@@ -35,5 +36,6 @@
 | [0004](decisions/0004-document-viewer.md) | Document viewer: cell grid rendering, syntect, `mao open` over OSC | Accepted |
 | [0005](decisions/0005-bottom-input-box.md) | Warp-style input box at the bottom of the pane | Accepted |
 | [0006](decisions/0006-app-icon.md) | App icon: pixel-art source, embedded with `embed-resource` | Accepted |
+| [0007](decisions/0007-packaging.md) | Installers with `cargo-packager`: NSIS (Windows), .deb + AppImage (Linux) | Accepted |
 
 Spec statuses: `Draft` → `Approved` → `In progress` → `Done`.

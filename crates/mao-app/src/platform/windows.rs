@@ -2,7 +2,20 @@
 
 use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows_sys::Win32::UI::Controls::MARGINS;
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// Taskbar identity of the process (must run before the first window).
+pub fn set_app_user_model_id(id: &str) {
+    let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the call;
+    // the function copies it.
+    #[allow(unsafe_code)]
+    let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+    if hr != 0 {
+        tracing::debug!(hr, "SetCurrentProcessExplicitAppUserModelID failed");
+    }
+}
 
 /// `extend`: frame over the whole client area ("sheet of glass"), or back to none.
 pub fn extend_frame_into_client_area(window: &winit::window::Window, extend: bool) {

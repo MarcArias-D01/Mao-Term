@@ -66,6 +66,7 @@ MAO_LOG=debug cargo run -p mao-app   # verbose logs (MAO_LOG_FILE=path to log to
 cargo test --workspace               # tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cd crates/mao-app && cargo packager --release   # installers (needs cargo-packager; see docs/specs/packaging.md)
 ```
 
 ## Definition of done

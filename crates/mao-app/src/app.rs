@@ -209,6 +209,7 @@ impl App {
             .with_decorations(!custom_frame)
             .with_transparent(translucent)
             .with_window_icon(crate::platform::app_icon());
+        let attributes = crate::platform::window_attributes(attributes);
         #[cfg(windows)]
         let attributes = {
             use winit::platform::windows::{

@@ -3,6 +3,36 @@
 #[cfg(windows)]
 mod windows;
 
+/// The app identifier, shared with the installers (`identifier` in
+/// `[package.metadata.packager]`, ADR 0007). On Windows it is the process
+/// AppUserModelID, the same one the installer gives the Start-menu shortcut,
+/// so a pinned shortcut and the open window are one taskbar button.
+#[cfg_attr(not(windows), allow(dead_code))] // only Windows uses it at runtime
+pub const APP_ID: &str = "io.github.marcarias-d01.mao-term";
+
+/// Linux: the Wayland `app_id` / X11 `WM_CLASS`. Desktops match it to
+/// `mao-term.desktop` (installed by the packages) for the name and icon.
+#[cfg(target_os = "linux")]
+const LINUX_APP_NAME: &str = "mao-term";
+
+/// Process-wide setup that must run before any window exists.
+pub fn init_process() {
+    #[cfg(windows)]
+    windows::set_app_user_model_id(APP_ID);
+}
+
+/// OS-specific attributes for the main window.
+pub fn window_attributes(
+    attributes: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    #[cfg(target_os = "linux")]
+    let attributes = {
+        use winit::platform::wayland::WindowAttributesExtWayland;
+        attributes.with_name(LINUX_APP_NAME, LINUX_APP_NAME)
+    };
+    attributes
+}
+
 /// The app icon for the window (title bar / Alt+Tab / taskbar).
 /// Windows: the `.ico` embedded in the exe by build.rs (every size, crisp).
 /// Elsewhere: a 64 px copy (Wayland ignores window icons; X11 uses it).
@@ -52,4 +82,14 @@ pub fn set_backdrop(window: &winit::window::Window, backdrop: mao_config::Backdr
     }
     #[cfg(not(windows))]
     let _ = (window, backdrop);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn app_id_matches_the_installer_identifier() {
+        let manifest = include_str!("../../Cargo.toml");
+        let line = format!("identifier = \"{}\"", super::APP_ID);
+        assert!(manifest.contains(&line), "Cargo.toml must have `{line}`");
+    }
 }

@@ -26,6 +26,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     init_logging();
+    platform::init_process();
 
     // Font discovery is slow; overlap it with config, window and GPU setup.
     let fonts = mao_render::FontLoader::start();

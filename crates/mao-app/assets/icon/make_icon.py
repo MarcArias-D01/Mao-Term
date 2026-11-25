@@ -6,6 +6,7 @@ Writes, next to this script:
   mao.ico      Windows icon (16-256 px), embedded in mao-term.exe by build.rs
   mao.png      256 px, for docs / packaging
   mao-64.rgba  raw 64x64 RGBA, the window icon on Linux (include_bytes!)
+  linux/       PNGs for the Linux packages' hicolor theme (see Cargo.toml)
 """
 from pathlib import Path
 
@@ -88,6 +89,9 @@ def main() -> None:
         append_images=[sized(img, n) for n in sizes[:-1]],
     )
     (out / "mao-64.rgba").write_bytes(sized(img, 64).tobytes())
+    (out / "linux").mkdir(exist_ok=True)
+    for n in [32, 48, 64, 128, 256]:
+        sized(img, n).save(out / "linux" / f"mao-{n}.png")
 
 
 if __name__ == "__main__":

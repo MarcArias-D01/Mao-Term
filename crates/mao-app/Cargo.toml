@@ -34,8 +34,33 @@ winit.workspace = true
 embed-resource = "3.0.12"
 
 [target.'cfg(windows)'.dependencies]
-# Only for DwmExtendFrameIntoClientArea (glass backdrop over the whole window).
-windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_Foundation"] }
+# DWM glass, caption theming and the taskbar AppUserModelID (platform/windows.rs).
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_Foundation"] }
+
+# Installers (ADR 0007, docs/specs/packaging.md): `cargo packager --release`
+# from crates/mao-app (paths below are relative to it). Formats per OS:
+# Windows → nsis; Linux → deb, appimage.
+[package.metadata.packager]
+productName = "Mao-Term"
+# Also the Windows AppUserModelID (platform::APP_ID; a test keeps them equal).
+identifier = "io.github.marcarias-d01.mao-term"
+publisher = "Mao-Term"
+homepage = "https://github.com/MarcArias-D01/Mao-Term"
+category = "DeveloperTool"
+beforePackagingCommand = "cargo build --release --locked -p mao-app"
+icons = ["assets/icon/linux/*.png"]
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"
+installerIcon = "assets/icon/mao.ico"
+# Offered (unticked) by the uninstaller: config and history.
+appdataPaths = ["$APPDATA/mao-term", "$LOCALAPPDATA/mao-term/data"]
+
+[package.metadata.packager.deb]
+section = "utils"
+desktopTemplate = "assets/linux/mao-term.desktop"
+# Loaded at runtime (dlopen) by winit and wgpu; glibc is implied.
+depends = ["libxkbcommon0", "libxkbcommon-x11-0", "libvulkan1 | libegl1"]
 
 [lints]
 workspace = true

@@ -125,7 +125,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 ## M7 — Polish and distribution ⬜
 
 - ⬜ Settings editor (themes already done).
-- ⬜ Packages: MSI/winget (Windows), AppImage/.deb (Linux).
+- 🟨 Packages ([spec](specs/packaging.md), [ADR 0007](decisions/0007-packaging.md)): `cargo-packager` config, NSIS setup `.exe` (Windows, per-user), `.deb` + AppImage (Linux), taskbar/launcher identity, release workflow on `v*` tags. ⬜ winget manifest, code signing.
 - ⬜ User documentation.
 
 ## Future (unscheduled)
