@@ -7,7 +7,7 @@
 
 ## Goal
 
-A small pixel-art oni samurai (Maō, 36×38 px, art from `assistant/mao.rs`) that peeks out of the
+A small pixel-art oni samurai (Maō, 36×38 px, sprite in `mascot.rs`) that peeks out of the
 corner of a pane now and then. It is fun, and it is useful: it tells you when a long command
 finished, and whether it worked, even if you were looking at another tab.
 
@@ -52,7 +52,7 @@ finished, and whether it worked, even if you were looking at another tab.
 - Drawing: each run of same-colored pixels in a sprite row is one UI rect, on the top UI layer,
   clipped by hand at the pane's bottom edge for the peek animation. The bubble is a rounded rect.
 - `mao oni`: `shell-integration/oni.ans` (generated from `SPRITE` by `ansi_art`, SGR only on
-  color changes, ~7 KB) and `oni.txt` (the ASCII art from `assistant/mao.rs`). The test
+  color changes, ~7 KB) and `oni.txt` (the ASCII art in `ASCII_ART`). The test
   `oni_art_files_are_up_to_date` fails when they drift from the sprite
   (`MAO_UPDATE_ART=1 cargo test -p mao-app oni_art` rewrites them). The injector writes both
   next to the shell scripts and exports their folder as `MAO_INTEGRATION_DIR`; each shell's
