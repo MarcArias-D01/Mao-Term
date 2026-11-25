@@ -425,9 +425,110 @@ pub fn greeting(seed: u64) -> &'static str {
     GREETINGS[(seed % GREETINGS.len() as u64) as usize]
 }
 
+/// Plain-ASCII Maō for `mao oni --ascii` (no color, no Unicode).
+#[cfg(test)]
+const ASCII_ART: &str = r"        (              )
+         /)          (\
+         \\   .--.   //
+          \\.'    './/
+       .-'            '-.
+    .-'                  '-.
+   (________________________)
+         |  \_    _/  |
+         |   >\  /<   |
+         | [VVVVVVVV] |
+         | [========] |
+         | [^^^^^^^^] |
+          \__________/
+      [###]|   <>   |[###]
+       |#||====~~====||#|
+          |    ||    |
+          '----''----'
+";
+
+/// Maō as half-block cells with 24-bit color (two sprite rows per text line),
+/// for `mao oni`. SGR codes are only emitted when a color changes; every line
+/// ends with a reset and has no trailing blanks.
+#[cfg(test)]
+fn ansi_art(mood: Mood) -> String {
+    use std::fmt::Write;
+    let px = |x: usize, y: usize| SPRITE.get(y).and_then(|r| color(r.as_bytes()[x], mood));
+    let sgr = |out: &mut String, fg: Option<Rgb8>, bg: Option<Rgb8>| {
+        out.push_str("\x1b[0");
+        if let Some([r, g, b]) = fg {
+            let _ = write!(out, ";38;2;{r};{g};{b}");
+        }
+        if let Some([r, g, b]) = bg {
+            let _ = write!(out, ";48;2;{r};{g};{b}");
+        }
+        out.push('m');
+    };
+    let mut out = String::new();
+    for y in (0..H).step_by(2) {
+        let last = (0..W)
+            .rev()
+            .find(|&x| px(x, y).is_some() || px(x, y + 1).is_some());
+        let mut cur: (Option<Rgb8>, Option<Rgb8>) = (None, None);
+        for x in 0..last.map_or(0, |l| l + 1) {
+            let (glyph, want) = match (px(x, y), px(x, y + 1)) {
+                (None, None) => (' ', (None, None)),
+                (Some(t), None) => ('▀', (Some(t), None)),
+                (None, Some(b)) => ('▄', (Some(b), None)),
+                (Some(t), Some(b)) if t == b => ('█', (Some(t), None)),
+                (Some(t), Some(b)) => ('▀', (Some(t), Some(b))),
+            };
+            // A blank only needs the background off.
+            let differs = if glyph == ' ' {
+                cur.1.is_some()
+            } else {
+                want != cur
+            };
+            if differs {
+                sgr(&mut out, want.0, want.1);
+                cur = want;
+            }
+            out.push(glyph);
+        }
+        if cur != (None, None) {
+            out.push_str("\x1b[0m");
+        }
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `shell-integration/oni.{ans,txt}` (printed by `mao oni`) are generated
+    /// from the sprite. Run with `MAO_UPDATE_ART=1` to rewrite them.
+    #[test]
+    fn oni_art_files_are_up_to_date() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shell-integration");
+        for (name, art) in [
+            ("oni.ans", ansi_art(Mood::Idle)),
+            ("oni.txt", ASCII_ART.to_owned()),
+        ] {
+            let path = dir.join(name);
+            if std::env::var_os("MAO_UPDATE_ART").is_some() {
+                std::fs::write(&path, &art).unwrap();
+            }
+            let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                on_disk == art,
+                "{name} is stale: run `MAO_UPDATE_ART=1 cargo test -p mao-app oni_art`"
+            );
+        }
+    }
+
+    #[test]
+    fn ansi_art_is_compact() {
+        let art = ansi_art(Mood::Idle);
+        assert_eq!(art.lines().count(), H / 2);
+        assert!(art.lines().all(|l| !l.ends_with(' ')));
+        assert!(art.len() < 12_000, "{} bytes", art.len());
+    }
 
     fn shown(mood: Mood, hold: Duration) -> (Mascot, Instant) {
         let now = Instant::now();

@@ -10,6 +10,13 @@ const BASH: &str = include_str!("../../../shell-integration/mao.bash");
 const FISH: &str = include_str!("../../../shell-integration/mao.fish");
 const ZSH_ENV: &str = include_str!("../../../shell-integration/zsh/.zshenv");
 const ZSH_RC: &str = include_str!("../../../shell-integration/zsh/.zshrc");
+/// Maō for `mao oni` (generated from the sprite, see `mao-app`'s mascot tests).
+const ONI_ANSI: &str = include_str!("../../../shell-integration/oni.ans");
+const ONI_ASCII: &str = include_str!("../../../shell-integration/oni.txt");
+
+/// Environment variable with the folder of the integration files, so the
+/// scripts' `mao` function finds them.
+pub const DIR_ENV: &str = "MAO_INTEGRATION_DIR";
 
 /// Shells we know how to integrate with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +103,12 @@ pub fn inject(
         }
         ShellKind::Other => return,
     };
+    let result = result.and_then(|()| {
+        write(dir, "oni.ans", ONI_ANSI)?;
+        write(dir, "oni.txt", ONI_ASCII)?;
+        env.insert(DIR_ENV.into(), dir.display().to_string());
+        Ok(())
+    });
     if let Err(e) = result {
         tracing::warn!(
             "shell integration disabled: cannot write scripts to {}: {e}",
@@ -145,6 +158,8 @@ mod tests {
         assert_eq!(args[..3], ["-NoLogo", "-NoExit", "-Command"]);
         assert!(args[3].starts_with(". '") && args[3].ends_with("mao.ps1'"));
         assert!(dir.join("mao.ps1").is_file());
+        assert!(dir.join("oni.ans").is_file() && dir.join("oni.txt").is_file());
+        assert_eq!(env[DIR_ENV], dir.display().to_string());
     }
 
     #[test]
@@ -154,6 +169,7 @@ mod tests {
         let mut env = HashMap::new();
         inject("bash", &mut args, &mut env, &dir);
         assert_eq!(args, ["-c", "echo hi"]);
+        assert!(env.is_empty());
     }
 
     #[test]

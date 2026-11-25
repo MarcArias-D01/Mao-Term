@@ -36,10 +36,24 @@ function global:prompt {
 }
 
 # `mao open <file>`: show a file in Mao-Term's document viewer.
+# `mao oni [--ascii]`: print Maō (half blocks in 24-bit color, or plain ASCII).
 function global:mao {
     param([Parameter(Position = 0)][string]$Command, [Parameter(Position = 1)][string]$Path)
+    if ($Command -eq 'oni') {
+        $file = if ($Path -eq '--ascii') { 'oni.txt' } else { 'oni.ans' }
+        $art = [IO.File]::ReadAllText((Join-Path $env:MAO_INTEGRATION_DIR $file), [Text.Encoding]::UTF8)
+        # Windows PowerShell writes in the OEM code page by default: switch to UTF-8 for the blocks.
+        $prev = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+            [Console]::Write($art)
+        } finally {
+            [Console]::OutputEncoding = $prev
+        }
+        return
+    }
     if ($Command -ne 'open' -or -not $Path) {
-        Write-Host 'usage: mao open <file>'
+        Write-Host 'usage: mao open <file> | mao oni [--ascii]'
         return
     }
     $full = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).ProviderPath

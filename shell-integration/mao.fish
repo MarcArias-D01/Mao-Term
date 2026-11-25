@@ -30,9 +30,18 @@ if functions -q fish_prompt
 end
 
 # `mao open <file>`: show a file in Mao-Term's document viewer.
+# `mao oni [--ascii]`: print Maō (half blocks in 24-bit color, or plain ASCII).
 function mao
+    if test "$argv[1]" = oni
+        if test "$argv[2]" = --ascii
+            cat -- $MAO_INTEGRATION_DIR/oni.txt
+        else
+            cat -- $MAO_INTEGRATION_DIR/oni.ans
+        end
+        return
+    end
     if test (count $argv) -lt 2; or test "$argv[1]" != open
-        echo 'usage: mao open <file>'
+        echo 'usage: mao open <file> | mao oni [--ascii]'
         return 2
     end
     set -l full (realpath -- $argv[2]); or return 1

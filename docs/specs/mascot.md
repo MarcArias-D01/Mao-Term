@@ -21,6 +21,8 @@ finished, and whether it worked, even if you were looking at another tab.
 - **Summon Maō** palette action: shows him with a random greeting.
 - Moods: idle (blinks), thinking (eyes scan), success (green), error (red).
 - Click on Maō or the bubble dismisses him. Settings screen toggle; `[mascot]` config section.
+- **`mao oni [--ascii]`** shell command: prints Maō into the terminal output, as half blocks
+  (`▀▄█`) in 24-bit color (36 columns × 19 lines) or as plain ASCII art.
 
 ## Out of scope
 
@@ -49,6 +51,12 @@ finished, and whether it worked, even if you were looking at another tab.
   checked on submit.
 - Drawing: each run of same-colored pixels in a sprite row is one UI rect, on the top UI layer,
   clipped by hand at the pane's bottom edge for the peek animation. The bubble is a rounded rect.
+- `mao oni`: `shell-integration/oni.ans` (generated from `SPRITE` by `ansi_art`, SGR only on
+  color changes, ~7 KB) and `oni.txt` (the ASCII art from `assistant/mao.rs`). The test
+  `oni_art_files_are_up_to_date` fails when they drift from the sprite
+  (`MAO_UPDATE_ART=1 cargo test -p mao-app oni_art` rewrites them). The injector writes both
+  next to the shell scripts and exports their folder as `MAO_INTEGRATION_DIR`; each shell's
+  `mao` function just prints the file (PowerShell switches the console to UTF-8 while it writes).
 - Timers: `about_to_wait` sets `ControlFlow::WaitUntil(next_wake)` only while Maō is shown,
   otherwise `ControlFlow::Wait`.
 
@@ -67,3 +75,4 @@ finished, and whether it worked, even if you were looking at another tab.
 - [x] "Summon Maō" in the palette.
 - [x] Click dismisses him; toggle in Settings and `[mascot]` in config.toml.
 - [x] Idle CPU stays 0% when he is hidden (no `WaitUntil` scheduled).
+- [x] `mao oni` prints him in color and `mao oni --ascii` in plain ASCII (verified in PowerShell 5.1 on Windows; bash/zsh/fish untested).

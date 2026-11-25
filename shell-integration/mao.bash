@@ -40,8 +40,13 @@ __mao_wrap_ps1() {
 PROMPT_COMMAND="__mao_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND};__mao_wrap_ps1"
 
 # `mao open <file>`: show a file in Mao-Term's document viewer.
+# `mao oni [--ascii]`: print Maō (half blocks in 24-bit color, or plain ASCII).
 mao() {
-    if [ "${1-}" != open ] || [ -z "${2-}" ]; then echo 'usage: mao open <file>'; return 2; fi
+    if [ "${1-}" = oni ]; then
+        if [ "${2-}" = --ascii ]; then cat -- "$MAO_INTEGRATION_DIR/oni.txt"; else cat -- "$MAO_INTEGRATION_DIR/oni.ans"; fi
+        return
+    fi
+    if [ "${1-}" != open ] || [ -z "${2-}" ]; then echo 'usage: mao open <file> | mao oni [--ascii]'; return 2; fi
     if [ ! -e "$2" ]; then echo "mao: no such file: $2" >&2; return 1; fi
     local dir
     dir=$(cd -- "$(dirname -- "$2")" && pwd) || return 1
