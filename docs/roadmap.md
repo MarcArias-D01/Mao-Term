@@ -51,6 +51,9 @@ Cold start (first launch after build) ~300–500 ms due to driver shader caches.
 | Startup to shell spawned | 187–265 ms (GPU device 166–247 of it; window 2 · text pipeline 14 · shell spawn ~4) | < 200 ms ⚠️ (GPU init dominates) |
 | Idle CPU (after startup settles; 1 pane, and sidebar + doc + split) | 0 ticks in 20 s; main thread wakes ~1×/2 s with the mouse still (kitty: 100–250×/s) | ~0% ✅ |
 | Private memory: empty window → 10k lines of scrollback | 78 MB → 97 MB (+19 MB) | < 50 MB over baseline ✅ |
+| `cat` of a 108 MB file (1.4M lines with SGR colors) | 1.49 s (PTY reader 1.36 s CPU, main thread 0.5 s); kitty 0.51: 1.46 s; memory flat | ≈ Alacritty ±25% ✅ (vs kitty) |
+
+Also checked on Linux: htop, nvim and btop (alternate screen, colors, Nerd icons), box drawing/blocks, bold/italic/underline/strike, 256/truecolor, emoji, `mao open`, settings screen, system monitor and agents panels. The default font now also matches Nerd Fonts builds (`JetBrainsMono Nerd Font Mono`), the usual install on Linux.
 
 Next steps for startup: create the GPU device in parallel with window creation and shell spawn; cache compiled pipelines. Next step for throughput: evaluate shipping the newer `conpty.dll`/`OpenConsole.exe` from Windows Terminal (as WezTerm does).
 
