@@ -43,6 +43,7 @@ A button that shows the machine's performance and health at a glance, without op
 - Panel in the sidebar: CPU (60 s graph, per-core bars, frequency), memory (graph) and page file/swap, network (↓ graph with ↑ overlay), disks, uptime and OS, top 12 processes sortable by CPU/memory, context menu (copy PID, kill with confirmation). Colors turn yellow ≥ 75% and red ≥ 90%.
 - Sampling cost (Windows, ~400 processes): CPU/memory < 1 ms, network table ~8 ms (refreshed every 2 s), process list ~20 ms (every 3 s with the monitor open). **Measured total with the panel open: ~1.7% of one core** (sampling ≈ 1.2% + one redraw per second) — slightly above the < 1% goal. Closed: 0%, the thread blocks on its channel and `sysinfo` state is dropped.
 - `sysinfo`'s `multithread` feature is off (rayon's spinning cost more than it saved).
+- Linux: processes are refreshed `without_tasks()`. `ProcessRefreshKind::nothing()` still enables tasks, which listed every thread as a process (1004 entries instead of 308 on the test machine, ~57 ms instead of ~10–24 ms per refresh) and made per-agent memory sum each thread's shared RSS (a Claude Code session showed 11.7 GB instead of ~0.4 GB). Measured with the panel open on Linux (Hyprland, ~300 processes): ~1.5–1.8% of one core including redraws.
 - Status bar shows CPU/RAM/agents only while a sampling panel is open (no background sampling, to keep idle at 0%).
 - Not yet: battery, temperatures, per-interface network, disk I/O rates, alert thresholds.
 

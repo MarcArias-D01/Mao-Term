@@ -347,10 +347,14 @@ impl Worker {
 }
 
 fn processes(sys: &mut System, filter: Option<&DetailFilter>) -> Vec<ProcInfo> {
+    // `nothing()` still lists tasks: on Linux every thread would then show up
+    // as a process sharing its parent's memory (summed per agent, a 30-thread
+    // process looked 30x bigger), and reading /proc/<pid>/task/* is costly.
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
         ProcessRefreshKind::nothing()
+            .without_tasks()
             .with_cpu()
             .with_memory()
             .with_exe(UpdateKind::OnlyIfNotSet)
@@ -375,7 +379,9 @@ fn processes(sys: &mut System, filter: Option<&DetailFilter>) -> Vec<ProcInfo> {
             sys.refresh_processes_specifics(
                 ProcessesToUpdate::Some(&wanted),
                 false,
-                ProcessRefreshKind::nothing().with_cwd(UpdateKind::Always),
+                ProcessRefreshKind::nothing()
+                    .without_tasks()
+                    .with_cwd(UpdateKind::Always),
             );
         }
     }
