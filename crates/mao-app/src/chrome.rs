@@ -3,7 +3,7 @@
 //! Geometry (for hit-testing) and drawing (into a `UiFrame`).
 
 use mao_config::ThemeConfig;
-use mao_render::{Align, Rgb8, UiFrame, UiText};
+use mao_render::{Align, IconFont, Rgb8, UiFrame, UiText};
 use mao_ui::{Divider, PaneId, Rect};
 
 use crate::docpane::{ButtonKind, DocButton, DocPane};
@@ -676,7 +676,7 @@ pub(crate) const KEY_AGENTS: u64 = 19 << 48;
 pub(crate) const KEY_MONITOR: u64 = 20 << 48;
 const KEY_BADGE: u64 = 21 << 48;
 
-/// Icon glyphs: Segoe Fluent/MDL2 code points, or plain fallbacks.
+/// Icon glyphs for one icon font (code points differ per font).
 struct Icons {
     files: &'static str,
     agents: &'static str,
@@ -686,9 +686,22 @@ struct Icons {
     chevron_down: &'static str,
     folder: &'static str,
     file: &'static str,
+    minimize: &'static str,
+    maximize: &'static str,
+    restore: &'static str,
+    close: &'static str,
 }
 
-const FONT_ICONS: Icons = Icons {
+fn icon_set(font: IconFont) -> &'static Icons {
+    match font {
+        IconFont::Segoe => &SEGOE_ICONS,
+        IconFont::Nerd => &NERD_ICONS,
+        IconFont::None => &TEXT_ICONS,
+    }
+}
+
+/// Segoe Fluent Icons / MDL2 Assets.
+const SEGOE_ICONS: Icons = Icons {
     files: "\u{EC50}",
     agents: "\u{E99A}",
     monitor: "\u{E9D9}",
@@ -697,6 +710,26 @@ const FONT_ICONS: Icons = Icons {
     chevron_down: "\u{E70D}",
     folder: "\u{E8B7}",
     file: "\u{E8A5}",
+    minimize: "\u{E921}",
+    maximize: "\u{E922}",
+    restore: "\u{E923}",
+    close: "\u{E8BB}",
+};
+
+/// Nerd Fonts Codicons (`cod-files`, `cod-hubot`, `cod-pulse`, …).
+const NERD_ICONS: Icons = Icons {
+    files: "\u{EAF0}",
+    agents: "\u{EB08}",
+    monitor: "\u{EB31}",
+    settings: "\u{EB51}",
+    chevron_right: "\u{EAB6}",
+    chevron_down: "\u{EAB4}",
+    folder: "\u{EA83}",
+    file: "\u{EA7B}",
+    minimize: "\u{EABA}",
+    maximize: "\u{EAB9}",
+    restore: "\u{EABB}",
+    close: "\u{EAB8}",
 };
 
 const TEXT_ICONS: Icons = Icons {
@@ -708,6 +741,10 @@ const TEXT_ICONS: Icons = Icons {
     chevron_down: "▾",
     folder: "",
     file: "",
+    minimize: "–",
+    maximize: "□",
+    restore: "□",
+    close: "×",
 };
 
 /// The completion menu of the focused pane and where to put it.
@@ -740,8 +777,8 @@ pub struct DrawState<'a> {
     /// The window is maximized (custom title bar shows "restore").
     pub maximized: bool,
     pub sidebar: &'a Sidebar,
-    /// An icon font is available.
-    pub icons: bool,
+    /// Icon font in use (picks the icon code points).
+    pub icons: IconFont,
     pub context: Option<&'a ContextMenu>,
     /// Entry being dragged from the tree, and the pointer position.
     pub drag: Option<(&'a str, f32, f32)>,
@@ -800,7 +837,7 @@ fn draw_activity_bar(ui: &mut UiFrame, s: &DrawState<'_>) {
     let (l, m, c) = (s.layout, s.metrics, s.colors);
     let a = l.activity;
     ui.rect(a.x, a.y, a.w, a.h, mix(c.chrome, [0, 0, 0], 0.18));
-    let icons = if s.icons { &FONT_ICONS } else { &TEXT_ICONS };
+    let icons = icon_set(s.icons);
     for (i, (act, r)) in l.activity_buttons.iter().enumerate() {
         let active =
             matches!(act, Activity::Panel(p) if s.sidebar.visible && s.sidebar.panel == *p);
@@ -898,7 +935,7 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
 fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
     let (l, m, c) = (s.layout, s.metrics, s.colors);
     let files = &s.sidebar.files;
-    let icons = if s.icons { &FONT_ICONS } else { &TEXT_ICONS };
+    let icons = icon_set(s.icons);
     let pad = m.px(14.0);
 
     // Folder name line.
@@ -1181,14 +1218,12 @@ fn draw_tab_bar(ui: &mut UiFrame, s: &DrawState<'_>) {
                 if close { [0xc4, 0x2b, 0x1c] } else { c.hover },
             );
         }
-        let glyph = match (b, s.icons, s.maximized) {
-            (WindowButton::Minimize, true, _) => "\u{E921}",
-            (WindowButton::Maximize, true, false) => "\u{E922}",
-            (WindowButton::Maximize, true, true) => "\u{E923}",
-            (WindowButton::Close, true, _) => "\u{E8BB}",
-            (WindowButton::Minimize, false, _) => "–",
-            (WindowButton::Maximize, false, _) => "□",
-            (WindowButton::Close, false, _) => "×",
+        let icons = icon_set(s.icons);
+        let glyph = match (b, s.maximized) {
+            (WindowButton::Minimize, _) => icons.minimize,
+            (WindowButton::Maximize, false) => icons.maximize,
+            (WindowButton::Maximize, true) => icons.restore,
+            (WindowButton::Close, _) => icons.close,
         };
         let color = if hovered && close {
             [0xff, 0xff, 0xff]

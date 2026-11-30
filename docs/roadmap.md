@@ -83,7 +83,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 
 ## M4 — Sidebar + file tree 🟨
 
-- ✅ Activity bar (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons with plain fallbacks) and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
+- ✅ Activity bar (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons on Windows, Nerd Fonts Codicons when a Nerd Font is installed (Linux), plain symbols otherwise) and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
 - ✅ `mao-fs`: listing on a worker thread, `.gitignore`-aware (toggle from the palette), natural sort, watchers only on visible folders with debounced re-listing. Closed sidebar = no threads, no watchers (measured: idle CPU 0%, +2 threads only while open).
 - ✅ Tree follows the focused pane's cwd; lazy expansion, keyboard navigation (arrows, Enter, `Ctrl+Enter` = cd/insert path, type-ahead), mouse wheel, scrollbar.
 - ✅ Actions: click previews a file in the document viewer, double click opens it (folders: `cd`), drag onto a terminal inserts the path (relative to the shell's folder when possible), context menu (open, open with default app, cd here, open in new tab, insert/copy path, copy relative path, reveal in file explorer).
