@@ -193,10 +193,11 @@ fn resolve_family(font_system: &FontSystem, wanted: &str) -> Option<String> {
     };
     let found = std::iter::once(wanted)
         .chain(FALLBACK_FAMILIES.iter().copied())
-        .find(|name| installed(name))
-        .map(str::to_owned);
+        .flat_map(family_variants)
+        .find(|name| installed(name));
+    let same_font = |name: &str| family_variants(wanted).any(|v| v.eq_ignore_ascii_case(name));
     match &found {
-        Some(name) if !name.eq_ignore_ascii_case(wanted) => {
+        Some(name) if !same_font(name) => {
             tracing::warn!(wanted, using = %name, "font not found, using fallback");
         }
         None => tracing::warn!(
@@ -206,6 +207,19 @@ fn resolve_family(font_system: &FontSystem, wanted: &str) -> Option<String> {
         Some(_) => {}
     }
     found
+}
+
+/// A family name followed by its Nerd Fonts patched names, which drop the
+/// spaces and add a suffix ("JetBrains Mono" → "JetBrainsMono Nerd Font Mono").
+/// On Linux the patched build is often the only one installed.
+fn family_variants(name: &str) -> impl Iterator<Item = String> {
+    let base: String = name.split_whitespace().collect();
+    [
+        name.to_owned(),
+        format!("{base} Nerd Font Mono"),
+        format!("{base} Nerd Font"),
+    ]
+    .into_iter()
 }
 
 /// A run of text anchored at a grid column.
@@ -546,5 +560,23 @@ impl Grid {
                     custom_glyphs: &[],
                 })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::family_variants;
+
+    #[test]
+    fn family_variants_include_nerd_font_names() {
+        let v: Vec<String> = family_variants("JetBrains Mono").collect();
+        assert_eq!(
+            v,
+            [
+                "JetBrains Mono",
+                "JetBrainsMono Nerd Font Mono",
+                "JetBrainsMono Nerd Font"
+            ]
+        );
     }
 }
