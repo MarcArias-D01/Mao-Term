@@ -1,6 +1,6 @@
 # Spec: Remote sessions (SSH)
 
-- **Status:** In progress (all but login reuse on Linux done; see the criteria)
+- **Status:** Done (v1; Windows and `dash` untested)
 - **Milestone:** Post-M7 (after [ssh-manager](ssh-manager.md))
 - **Crates:** `mao-remote` (new), `mao-terminal`, `mao-sysmon`, `mao-agents`, `mao-fs`, `mao-app`
 - **Related:** [ssh-manager](ssh-manager.md), [shell-integration](shell-integration.md), [file-tree](file-tree.md), [system-monitor](system-monitor.md), [agents-panel](agents-panel.md), [ADR 0009](../decisions/0009-remote-data-channel.md)
@@ -102,9 +102,12 @@ always labeled so you know which machine you are looking at.
     `/proc/loadavg`, `df -P`), `ps` (`ps -eo pid,ppid,pcpu,rss,comm,args`), `home`, `install`/`uninstall`.
   - One reader thread per channel; results to the UI as `UserEvent::Remote(host, …)`.
   - `Pool`: one channel per host, shared by panes connected to it; closed after 30 s unused.
-  - Linux/macOS clients: connections opened by Mao-Term (SSH panel, palette) add
-    `ControlMaster=auto`, `ControlPath=<runtime dir>/mao-%C`, `ControlPersist=60` so the channel
-    reuses the login. Windows: no multiplexing in Win32-OpenSSH → separate login with keys/agent.
+  - Linux/macOS clients (`[ssh] reuse_login = true`, default): connections opened by Mao-Term
+    (SSH panel, palette) add `-o ControlMaster=auto -o ControlPath=$XDG_RUNTIME_DIR/mao-ssh-%C
+    -o ControlPersist=60`, and so does the channel, which then reuses that login. The channel
+    waits 3 s before its first try (so the pane's `ssh` makes the shared connection first) and,
+    if it still can't log in, retries every 10 s (the user may have been typing a password).
+    Windows: no multiplexing in Win32-OpenSSH → separate login with keys/agent.
 - **`mao-sysmon`/`mao-agents`**: parsing of `/proc` text and `ps` output as pure functions over
   strings (shared with the local Linux sampler where possible) → same `Snapshot`/`Agent` types
   tagged with a `Machine` (local | host).
@@ -134,14 +137,12 @@ always labeled so you know which machine you are looking at.
 - [x] The monitor switcher shows *This PC* and *web1*; web1's CPU/memory match `top` on the server within a few %. (Live against a local test `sshd`: same numbers as the local monitor of that machine.)
 - [x] An agent (e.g. Claude Code) running on the server appears under *web1* in the agents panel.
 - [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
-- [ ] Linux client: no second password/2FA prompt for connections opened from Mao-Term.
+- [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [ ] Windows client with key auth: works; password-only server: clear *Needs key-based login* message.
 - [ ] No remote pane → 0 extra threads, 0% idle CPU.
 
 ## Pending
 
-- **Login reuse on Linux** (`ControlMaster` for connections Mao-Term opens): the channel logs in
-  on its own today (keys/agent; `BatchMode`), on both OSes.
 - Testing the agent script with `dash`/busybox, and everything on a Windows client.
 
 ## Open questions

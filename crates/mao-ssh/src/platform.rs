@@ -32,3 +32,20 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<()> {
     }
     options.open(path).map(drop)
 }
+
+/// Where Mao-Term's shared SSH connections live (`ControlPath`), one socket
+/// per destination (`%C`). Unix only: OpenSSH for Windows can't share them.
+#[cfg(unix)]
+pub(crate) fn control_path() -> Option<std::path::PathBuf> {
+    // The runtime dir is private to the user; the temp dir is the fallback.
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    Some(base.join("mao-ssh-%C"))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn control_path() -> Option<std::path::PathBuf> {
+    None
+}

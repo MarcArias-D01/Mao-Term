@@ -353,7 +353,11 @@ impl App {
             }),
             detectors: Arc::new(detectors(&self.config)),
             local_agents: Vec::new(),
-            remotes: crate::remote::Remotes::default(),
+            remotes: crate::remote::Remotes::new(if self.config.ssh.reuse_login {
+                mao_ssh::shared_login_options()
+            } else {
+                Vec::new()
+            }),
             panel_hits: crate::panels::PanelHits::default(),
             mascot: crate::mascot::Mascot::default(),
             mascot_place: None,
@@ -623,7 +627,25 @@ impl Win {
             tracing::error!("cannot open a pane for ssh {alias}: {e:#}");
             return;
         }
-        let command = format!("ssh {alias}");
+        // Linux: share the login with the panels' channel (no second password/2FA).
+        let shared = if config.ssh.reuse_login {
+            mao_ssh::shared_login_options()
+        } else {
+            Vec::new()
+        };
+        let mut command = "ssh".to_owned();
+        // Testing hook: `MAO_SSH_DIR` stands in for ~/.ssh (as for the channel).
+        if let Some(dir) = std::env::var_os("MAO_SSH_DIR") {
+            let file = PathBuf::from(dir).join("config");
+            command.push_str(" -F ");
+            command.push_str(&mao_complete::Quoting::Posix.quote(&file.display().to_string()));
+        }
+        for opt in &shared {
+            command.push(' ');
+            command.push_str(&mao_complete::Quoting::Posix.quote(opt));
+        }
+        command.push(' ');
+        command.push_str(alias);
         let via_editor = config.shell.integration && self.editor_enabled;
         if let Some(pane) = self.ws.focused_pane_mut() {
             if via_editor {

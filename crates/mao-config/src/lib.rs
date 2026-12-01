@@ -50,6 +50,7 @@ pub struct Config {
     pub agents: AgentsConfig,
     pub mascot: MascotConfig,
     pub sidebar: SidebarConfig,
+    pub ssh: SshConfig,
     /// The resolved colors (theme + overrides), filled in when loading.
     #[serde(skip)]
     pub palette: ThemeConfig,
@@ -225,6 +226,23 @@ impl Default for InputConfig {
             suggestions: true,
             position: InputPosition::Bottom,
         }
+    }
+}
+
+/// SSH (docs/specs/ssh-manager.md, remote-sessions.md).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SshConfig {
+    /// Linux/macOS: connections Mao-Term opens share their login with the
+    /// panels' data channel (OpenSSH `ControlMaster`), so a server asks for a
+    /// password or 2FA only once. Adds `-o Control…` options to the `ssh`
+    /// command it types. No effect on Windows (OpenSSH there can't share).
+    pub reuse_login: bool,
+}
+
+impl Default for SshConfig {
+    fn default() -> Self {
+        Self { reuse_login: true }
     }
 }
 
@@ -479,6 +497,9 @@ pub const CONFIG_TEMPLATE: &str = r##"# Mao-Term configuration. Every value belo
 
 # [sidebar]
 # position = "left"           # "left" (full height) or "right" (under the tab bar)
+
+# [ssh]
+# reuse_login = true          # Linux: panels reuse the login of connections Mao-Term opens
 
 # [mascot]
 # enabled = true              # Maō peeks out when a long command finishes

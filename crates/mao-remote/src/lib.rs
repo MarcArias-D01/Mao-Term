@@ -103,16 +103,19 @@ pub struct Channel {
 impl Channel {
     /// Connects to `host` (an alias from `~/.ssh/config` works) with the
     /// system's `ssh`, never prompting: keys or an agent are needed.
-    /// `config` replaces `~/.ssh/config` (`ssh -F`, for tests).
+    /// `config` replaces `~/.ssh/config` (`ssh -F`, for tests); `options`
+    /// go before the host (e.g. a shared `ControlPath`).
     pub fn ssh(
         host: &str,
         config: Option<&std::path::Path>,
+        options: &[String],
         on: impl Fn(Event) + Send + 'static,
     ) -> std::io::Result<Self> {
         let mut cmd = Command::new("ssh");
         if let Some(file) = config {
             cmd.arg("-F").arg(file);
         }
+        cmd.args(options);
         cmd.args([
             "-T",
             "-o",

@@ -14,6 +14,13 @@ use mao_sysmon::{ProcInfo, Snapshot};
 const SAMPLE: Duration = Duration::from_secs(2);
 /// A channel nobody needs is closed after this long.
 const IDLE: Duration = Duration::from_secs(30);
+/// With a shared login, the channel waits this long before its first try, so
+/// the pane's own `ssh` (the one the user logs in with) creates the shared
+/// connection first and the channel reuses it.
+const SHARED_GRACE: Duration = Duration::from_secs(3);
+/// With a shared login, a channel that couldn't log in tries again this often
+/// (the user may have been typing a password in the pane meanwhile).
+const SHARED_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -50,6 +57,9 @@ pub type Listing = Result<Vec<Entry>, String>;
 struct Conn {
     channel: Option<Channel>,
     state: State,
+    /// When the host was first needed, and when the channel last closed.
+    since: Instant,
+    closed_at: Option<Instant>,
     last_needed: Instant,
     next_sample: Instant,
     sys_in_flight: bool,
@@ -78,6 +88,8 @@ impl Conn {
         Self {
             channel: None,
             state: State::Closed,
+            since: now,
+            closed_at: None,
             last_needed: now,
             next_sample: now,
             sys_in_flight: false,
@@ -118,9 +130,19 @@ impl Conn {
 #[derive(Default)]
 pub struct Remotes {
     conns: HashMap<String, Conn>,
+    /// Extra `ssh` options for the channels (a shared login, `[ssh] reuse_login`).
+    pub ssh_options: Vec<String>,
 }
 
 impl Remotes {
+    /// Channels that add `ssh_options` to their `ssh` command.
+    pub fn new(ssh_options: Vec<String>) -> Self {
+        Self {
+            conns: HashMap::new(),
+            ssh_options,
+        }
+    }
+
     /// Opens/closes channels for `needs` and sends the requests that are
     /// due. `on` delivers the channels' events (to the event loop). Returns
     /// when to call again (`None` = nothing to do: no timer).
@@ -130,6 +152,7 @@ impl Remotes {
         now: Instant,
         on: &(impl Fn(String, Event) + Clone + Send + 'static),
     ) -> Option<Instant> {
+        let mut first_wake: Option<Instant> = None;
         let queued: Vec<String> = self
             .conns
             .iter()
@@ -148,13 +171,30 @@ impl Remotes {
                 .entry(host.clone())
                 .or_insert_with(|| Conn::new(now));
             conn.last_needed = now;
-            if conn.state == State::Closed {
+            let shared = !self.ssh_options.is_empty();
+            let retry = shared
+                && conn.state == State::NeedsKeyLogin
+                && conn.closed_at.is_some_and(|t| now >= t + SHARED_RETRY);
+            let waiting = shared && conn.channel.is_none() && now < conn.since + SHARED_GRACE;
+            if waiting {
+                wake_at(&mut first_wake, conn.since + SHARED_GRACE);
+            } else if shared
+                && conn.state == State::NeedsKeyLogin
+                && !retry
+                && let Some(t) = conn.closed_at
+            {
+                wake_at(&mut first_wake, t + SHARED_RETRY);
+            }
+            if !waiting && (conn.state == State::Closed || retry) {
                 let host2 = host.clone();
                 let on = on.clone();
                 // `MAO_SSH_DIR` (tests) also stands in for `~/.ssh/config` here.
                 let config = std::env::var_os("MAO_SSH_DIR")
                     .map(|d| std::path::PathBuf::from(d).join("config"));
-                match Channel::ssh(host, config.as_deref(), move |e| on(host2.clone(), e)) {
+                let options = &self.ssh_options;
+                match Channel::ssh(host, config.as_deref(), options, move |e| {
+                    on(host2.clone(), e)
+                }) {
                     Ok(ch) => {
                         conn.channel = Some(ch);
                         conn.state = State::Connecting;
@@ -164,7 +204,7 @@ impl Remotes {
                 }
             }
         }
-        let mut wake: Option<Instant> = None;
+        let mut wake: Option<Instant> = first_wake;
         let mut soon = |t: Instant| wake = Some(wake.map_or(t, |w| w.min(t)));
         self.conns.retain(|host, conn| {
             if needs.wants(host) || !conn.queue.is_empty() {
@@ -272,6 +312,7 @@ impl Remotes {
             },
             Event::Closed(reason) => {
                 conn.channel = None;
+                conn.closed_at = Some(now);
                 conn.sys_in_flight = false;
                 conn.ps_in_flight = false;
                 conn.listing.clear();
@@ -370,6 +411,10 @@ impl Remotes {
             conn.listings.remove(path);
         }
     }
+}
+
+fn wake_at(slot: &mut Option<Instant>, t: Instant) {
+    *slot = Some(slot.map_or(t, |w| w.min(t)));
 }
 
 /// One line for a server's channel state, for panel headers.

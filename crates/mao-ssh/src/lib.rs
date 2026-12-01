@@ -68,6 +68,23 @@ pub fn config_path() -> Option<PathBuf> {
     ssh_dir().map(|d| d.join("config"))
 }
 
+/// `ssh` options that share one login between Mao-Term's connections to the
+/// same server (`ControlMaster`), or nothing where that can't work (Windows).
+pub fn shared_login_options() -> Vec<String> {
+    platform::control_path()
+        .map(|path| {
+            vec![
+                "-o".to_owned(),
+                "ControlMaster=auto".to_owned(),
+                "-o".to_owned(),
+                format!("ControlPath={}", path.display()),
+                "-o".to_owned(),
+                "ControlPersist=60".to_owned(),
+            ]
+        })
+        .unwrap_or_default()
+}
+
 /// Creates `ssh_dir` and an empty `config` in it if they are missing (private
 /// permissions on Unix), and returns the config's path. Never overwrites.
 pub fn ensure_config(ssh_dir: &Path) -> std::io::Result<PathBuf> {

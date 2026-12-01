@@ -132,7 +132,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Sidebar runs the full window height; the tab bar starts at its right edge.
 - ✅ Sidebar on the right as an option (`[sidebar] position`, Settings); fixed resizing by drag (it jumped back since the full-height layout).
 - ✅ SSH manager ([ssh-manager](specs/ssh-manager.md)): hosts from `~/.ssh/config` + known_hosts, completion for ssh/scp/sftp/rsync, SSH panel (`Ctrl+Shift+4`), *Connect to SSH Host…*. Windows untested.
-- ⬜ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh`.
+- ✅ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh` (shared login on Linux), one-click shell integration on the server. Windows untested.
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
 - ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).

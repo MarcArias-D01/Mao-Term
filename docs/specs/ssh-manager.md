@@ -59,6 +59,8 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
   while `ssh` runs. The line is submitted once the new shell's prompt has been quiet for 150 ms
   (max 2 s): prompt themes redraw right after showing it, and typing into that redraw garbles the
   echoed line. Without shell integration or with the editor off, it is typed straight into the shell.
+  On Linux/macOS the command also carries the shared-login options (`[ssh] reuse_login`, see
+  [remote-sessions](remote-sessions.md)), so the panels don't log in again.
 - Right click: *Connect*, *Connect in split right*, *Copy ssh command*, *Edit in SSH config* (opens
   the file that defines the host; jumping to its `Host` line comes with [document-editing](document-editing.md)).
 - Type-ahead filters the list.
