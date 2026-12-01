@@ -250,6 +250,9 @@ pub enum FileAction {
     SaveAndClose,
     CloseWithoutSaving,
     QuitWithoutSaving,
+    /// Server integration (`ContextMenu::install`).
+    InstallIntegration,
+    UninstallIntegration,
 }
 
 impl FileAction {
@@ -268,6 +271,8 @@ impl FileAction {
             Self::SaveAndClose => "Save and Close",
             Self::CloseWithoutSaving => "Close Without Saving",
             Self::QuitWithoutSaving => "Quit Without Saving",
+            Self::InstallIntegration => "Install",
+            Self::UninstallIntegration => "Uninstall",
             Self::Open => "Open",
             Self::OpenExternally => "Open with Default App",
             Self::Cd => "cd Here",
@@ -299,6 +304,8 @@ pub struct ContextMenu {
     pub pane: Option<PaneId>,
     /// SSH host alias the menu is about.
     pub ssh: Option<String>,
+    /// What a confirmation item does, in words (install on a server).
+    pub note: Option<String>,
 }
 
 impl ContextMenu {
@@ -334,6 +341,7 @@ impl ContextMenu {
             sessions: a.sessions_dir.clone(),
             pane: e.pane.map(|(p, _)| p),
             ssh: None,
+            note: None,
         }
     }
 
@@ -348,6 +356,7 @@ impl ContextMenu {
             sessions: None,
             pane: None,
             ssh: None,
+            note: None,
         }
     }
 
@@ -363,6 +372,11 @@ impl ContextMenu {
     pub fn label(&self, action: FileAction) -> String {
         match (action, &self.process) {
             (FileAction::ConfirmKill, Some((pid, name))) => format!("Kill {name} (pid {pid})"),
+            (FileAction::InstallIntegration | FileAction::UninstallIntegration, _)
+                if self.note.is_some() =>
+            {
+                self.note.clone().unwrap_or_default()
+            }
             (FileAction::QuitWithoutSaving, Some((n, _))) => match n {
                 1 => "Quit Without Saving 1 File".to_owned(),
                 n => format!("Quit Without Saving {n} Files"),
@@ -401,6 +415,30 @@ impl ContextMenu {
             sessions: None,
             pane: None,
             ssh: None,
+            note: None,
+        }
+    }
+
+    /// Confirms installing (or removing) the integration on `host`, saying
+    /// exactly which file changes.
+    pub fn install(x: f32, y: f32, host: &str, rc: &str, install: bool) -> Self {
+        let (action, note) = if install {
+            (
+                FileAction::InstallIntegration,
+                format!("Install on {host}: add 3 lines to ~/{rc}"),
+            )
+        } else {
+            (
+                FileAction::UninstallIntegration,
+                format!("Uninstall from {host}: restore ~/{rc}"),
+            )
+        };
+        Self {
+            items: vec![action, FileAction::Cancel],
+            ssh: Some(host.to_owned()),
+            note: Some(note),
+            target: std::path::PathBuf::from(rc),
+            ..Self::process(x, y, 0, String::new())
         }
     }
 
@@ -416,6 +454,7 @@ impl ContextMenu {
             sessions: None,
             pane: Some(pane),
             ssh: None,
+            note: None,
         }
     }
 
@@ -430,6 +469,7 @@ impl ContextMenu {
             sessions: None,
             pane: None,
             ssh: None,
+            note: None,
         }
     }
 
@@ -463,13 +503,23 @@ impl ContextMenu {
             sessions: None,
             pane: None,
             ssh: Some(host.alias.clone()),
+            note: None,
         }
     }
 
     fn geometry(&self, l: &Layout, m: &Metrics) -> (Rect, Vec<Rect>) {
         let row_h = m.px(28.0);
         let pad = m.px(4.0);
-        let w = m.px(230.0);
+        // Wide enough for the longest label (confirmations say a lot).
+        let longest = self
+            .items
+            .iter()
+            .map(|a| self.label(*a).chars().count())
+            .max()
+            .unwrap_or(0);
+        let w = m
+            .px(230.0)
+            .max((longest as f32 * m.ui_text * 0.56 + m.px(32.0)).round());
         let h = self.items.len() as f32 * row_h + 2.0 * pad;
         let win_w = l.status.right();
         let win_h = l.status.y;
@@ -530,6 +580,8 @@ pub enum Hit {
     SshEditConfig,
     /// A machine chip in the monitor (0 = this PC, then the servers).
     MonitorMachine(usize),
+    /// The file tree's *Follow folders* button (install the integration).
+    RemoteInstall,
 }
 
 /// What hit-testing needs to know about the window.
@@ -652,6 +704,13 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
             }
             if sidebar.panel == Panel::Ssh && panel_hits.ssh_edit.contains(x, y) {
                 return Hit::SshEditConfig;
+            }
+            if sidebar.panel == Panel::Files
+                && sidebar.files.machine.is_some()
+                && sidebar.files.install_offer
+                && follow_button(sb, m).contains(x, y)
+            {
+                return Hit::RemoteInstall;
             }
             if sidebar.panel == Panel::Monitor
                 && let Some(i) = panel_hits.machines.iter().position(|r| r.contains(x, y))
@@ -1134,6 +1193,20 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
     PanelHits::default()
 }
 
+/// The file tree's *Follow folders* button, right-aligned on its header line.
+pub(crate) fn follow_button(r: Rect, m: &Metrics) -> Rect {
+    let label_w = (FOLLOW_LABEL.chars().count() as f32 * m.ui_text * 0.58 + m.px(16.0)).round();
+    let h = m.px(20.0);
+    Rect::new(
+        r.right() - m.px(14.0) - label_w,
+        r.y + m.tab_bar + ((m.px(26.0) - h) / 2.0).round(),
+        label_w,
+        h,
+    )
+}
+
+const FOLLOW_LABEL: &str = "Follow folders";
+
 fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
     let (l, m, c) = (s.layout, s.metrics, s.colors);
     let files = &s.sidebar.files;
@@ -1159,10 +1232,32 @@ fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
         None => root_name,
     };
     let suffix = if files.machine.is_some() { "" } else { suffix };
+    let mut name_w = r.w - 2.0 * pad;
+    if files.machine.is_some() && files.install_offer {
+        let b = follow_button(r, m);
+        name_w = (b.x - r.x - pad - m.px(6.0)).max(0.0);
+        let hovered = *s.hover == Hit::RemoteInstall;
+        ui.rounded_rect(
+            b.x,
+            b.y,
+            b.w,
+            b.h,
+            mix(c.chrome, c.accent, if hovered { 0.45 } else { 0.25 }),
+            m.px(5.0),
+        );
+        ui.texts.push(text(
+            KEY_SIDEBAR | 4,
+            FOLLOW_LABEL,
+            b,
+            m.ui_text * 0.85,
+            c.fg,
+            Align::Center,
+        ));
+    }
     let mut t = text(
         KEY_SIDEBAR | 2,
         format!("{root_name}{suffix}"),
-        Rect::new(r.x + pad, r.y + m.tab_bar, r.w - 2.0 * pad, m.px(26.0)),
+        Rect::new(r.x + pad, r.y + m.tab_bar, name_w, m.px(26.0)),
         m.ui_text,
         c.fg,
         Align::Left,

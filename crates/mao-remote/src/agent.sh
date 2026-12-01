@@ -59,6 +59,73 @@ while IFS= read -r line; do
             # Other users' folders can't be read: that is not a failure.
             ls -l /proc/[0-9]*/cwd 2>/dev/null || true
             ;;
+        shell)
+            basename -- "${SHELL:-sh}"
+            ;;
+        install)
+            # install <rc, relative to $HOME> <base64 line> <name>=<base64>...
+            # Copies the files to ~/.config/mao-term and adds a marked block
+            # with the line to the rc file (once), keeping a copy of the
+            # original rc for an exact uninstall.
+            set -f
+            # shellcheck disable=SC2086
+            set -- $arg
+            set +f
+            rc="$HOME/$1"
+            line=$(printf '%s' "$2" | base64 -d)
+            shift 2
+            dir="$HOME/.config/mao-term"
+            mkdir -p "$dir" && chmod 700 "$dir"
+            status=0
+            for f in "$@"; do
+                printf '%s' "${f#*=}" | base64 -d > "$dir/${f%%=*}" || status=1
+            done
+            if [ $status -ne 0 ]; then
+                echo "cannot write $dir"
+                false
+            elif grep -q '^# >>> mao-term integration >>>$' "$rc" 2>/dev/null; then
+                echo "already in $rc"
+            else
+                mkdir -p "$(dirname -- "$rc")"
+                if [ -f "$rc" ]; then
+                    cp -p -- "$rc" "$dir/rc.orig"
+                else
+                    : > "$dir/rc.none"
+                fi
+                {
+                    # The block starts on a line of its own.
+                    if [ -s "$rc" ] && [ -n "$(tail -c 1 -- "$rc")" ]; then echo; fi
+                    echo '# >>> mao-term integration >>>'
+                    printf '%s\n' "$line"
+                    echo '# <<< mao-term integration <<<'
+                } >> "$rc"
+                echo "added to $rc"
+            fi
+            ;;
+        uninstall)
+            # uninstall <rc, relative to $HOME>: the rc file back as it was
+            # (exactly, if untouched since), and ~/.config/mao-term removed.
+            rc="$HOME/$arg"
+            dir="$HOME/.config/mao-term"
+            if [ -f "$rc" ]; then
+                tmp="$rc.mao-tmp.$$"
+                sed '/^# >>> mao-term integration >>>$/,/^# <<< mao-term integration <<<$/d' "$rc" > "$tmp"
+                if [ -f "$dir/rc.orig" ] && cmp -s "$tmp" "$dir/rc.orig"; then
+                    cat "$dir/rc.orig" > "$rc"
+                elif [ -f "$dir/rc.orig" ] && { cat "$dir/rc.orig"; echo; } | cmp -s "$tmp" -; then
+                    # The newline added before the block goes too.
+                    cat "$dir/rc.orig" > "$rc"
+                elif [ -f "$dir/rc.none" ] && [ ! -s "$tmp" ]; then
+                    rm -f -- "$rc"
+                else
+                    # Changed since: only our block is taken out.
+                    cat "$tmp" > "$rc"
+                fi
+                rm -f -- "$tmp"
+            fi
+            rm -rf -- "$dir"
+            echo "removed from $rc"
+            ;;
         *)
             echo "unknown request: $verb"
             false

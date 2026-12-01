@@ -3,11 +3,14 @@
 # and defines `mao open <file>` (OSC 7770) to show a file in Mao-Term's viewer.
 # See docs/specs/shell-integration.md. Status: tested on Linux (zsh 5.9, powerlevel10k).
 
-# Restore the user's ZDOTDIR and load their config.
-ZDOTDIR="${MAO_USER_ZDOTDIR:-$HOME}"
-unset MAO_USER_ZDOTDIR
-if [[ -f "$ZDOTDIR/.zshrc" ]]; then
-    source "$ZDOTDIR/.zshrc"
+# Restore the user's ZDOTDIR and load their config (not when the user's
+# ~/.zshrc is what loads us: on a server, `MAO_FROM_RC=1`).
+if [[ -z "${MAO_FROM_RC-}" ]]; then
+    ZDOTDIR="${MAO_USER_ZDOTDIR:-$HOME}"
+    unset MAO_USER_ZDOTDIR
+    if [[ -f "$ZDOTDIR/.zshrc" ]]; then
+        source "$ZDOTDIR/.zshrc"
+    fi
 fi
 
 if [[ -z "${__MAO_TERM-}" ]]; then

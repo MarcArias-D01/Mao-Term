@@ -51,6 +51,9 @@ pub enum Action {
     ConnectSshHost,
     /// Open `~/.ssh/config` (created if missing) in a document pane.
     EditSshConfig,
+    /// Install / remove Mao-Term's shell integration on the focused pane's server.
+    InstallServerIntegration,
+    UninstallServerIntegration,
     Quit,
 }
 
@@ -89,6 +92,8 @@ impl Action {
             Self::ShowPanel(Panel::Ssh) => "Show SSH Hosts",
             Self::ConnectSshHost => "Connect to SSH Host…",
             Self::EditSshConfig => "Edit SSH Config",
+            Self::InstallServerIntegration => "Install Integration on Server…",
+            Self::UninstallServerIntegration => "Uninstall Integration from Server…",
             Self::ToggleIgnoredFiles => "Toggle Ignored Files in Explorer",
             Self::CollapseFolders => "Collapse Folders in Explorer",
             Self::OpenSettings => "Open Settings",
@@ -153,7 +158,9 @@ impl Action {
             | Self::OpenThemesFolder
             | Self::SummonMascot
             | Self::ConnectSshHost
-            | Self::EditSshConfig => "",
+            | Self::EditSshConfig
+            | Self::InstallServerIntegration
+            | Self::UninstallServerIntegration => "",
         }
     }
 }
@@ -190,6 +197,8 @@ pub const PALETTE: &[Action] = &[
     Action::ShowPanel(Panel::Ssh),
     Action::ConnectSshHost,
     Action::EditSshConfig,
+    Action::InstallServerIntegration,
+    Action::UninstallServerIntegration,
     Action::SelectTheme,
     Action::OpenThemesFolder,
     Action::OpenSettings,

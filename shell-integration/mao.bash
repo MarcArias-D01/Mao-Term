@@ -6,8 +6,9 @@
 if [ -n "${__MAO_TERM-}" ]; then return; fi
 __MAO_TERM=1
 
-# --rcfile replaces ~/.bashrc, so load the user's config first.
-if [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+# --rcfile replaces ~/.bashrc, so load the user's config first (not when the
+# user's ~/.bashrc is what loads us: on a server, `MAO_FROM_RC=1`).
+if [ -z "${MAO_FROM_RC-}" ] && [ -f "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
 
 __mao_urlencode() {
     local LC_ALL=C s="$1" out="" c i

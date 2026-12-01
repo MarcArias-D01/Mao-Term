@@ -1,6 +1,6 @@
 # Spec: Remote sessions (SSH)
 
-- **Status:** In progress (detection, labels, files, monitor, agents done; remote integration and multiplexing pending)
+- **Status:** In progress (all but login reuse on Linux done; see the criteria)
 - **Milestone:** Post-M7 (after [ssh-manager](ssh-manager.md))
 - **Crates:** `mao-remote` (new), `mao-terminal`, `mao-sysmon`, `mao-agents`, `mao-fs`, `mao-app`
 - **Related:** [ssh-manager](ssh-manager.md), [shell-integration](shell-integration.md), [file-tree](file-tree.md), [system-monitor](system-monitor.md), [agents-panel](agents-panel.md), [ADR 0009](../decisions/0009-remote-data-channel.md)
@@ -65,11 +65,17 @@ always labeled so you know which machine you are looking at.
 
 ### Remote integration (one click, per server)
 
-- Shown in the tree header when the remote cwd is unknown: *Follow folders: install integration on
-  web1*. It copies Mao-Term's script for the server's shell (bash/zsh/fish) to
-  `~/.config/mao-term/` on the server and appends one line to its rc file, guarded so it only
-  emits marks in an interactive shell. Shows exactly what it will change before doing it.
-  *Uninstall* removes both.
+- Offered by a *Follow folders* button in the tree header while the server doesn't report its
+  folder (and its login shell is bash, zsh or fish), and by the palette (*Install Integration on
+  Server…* / *Uninstall Integration from Server…*, for the focused pane's server). A confirmation
+  names the exact change (*Install on web1: add 3 lines to ~/.zshrc*). It copies Mao-Term's
+  script for that shell and `mao oni`'s art to `~/.config/mao-term/` and appends a marked block
+  (`# >>> mao-term integration >>>` … `<<<`) with one line, active only in interactive shells.
+  The scripts don't load the user's rc again when the rc is what loads them (`MAO_FROM_RC`), so
+  there is no recursion. *Uninstall* removes the block and the folder; if the rc wasn't touched
+  since, it is restored byte for byte from the copy kept at install time.
+- Maō announces the result (and to reconnect or `exec $SHELL -l` to start using it).
+- `mao open <file>` on the server opens that server file in the viewer, read-only.
 - With it, the remote shell also sends prompt marks: the input editor (history, Maō, command
   timing) works in remote panes. Remote path completion is out of scope (v1 offers no paths there).
 
@@ -124,7 +130,7 @@ always labeled so you know which machine you are looking at.
 
 - [x] `ssh web1` in a pane shows the host chip in the tab within 2 s; `exit` removes it. (Tab, input box and status bar; simulated server OSC 7 live, `ssh` lifecycle in unit tests.)
 - [x] With that pane focused, the file tree lists the server's home; expanding folders and opening a text file work. (Listing verified live against a local test `sshd`; opening a file and `cd` on double click implemented, not clicked live.)
-- [ ] After *Install integration*, `cd /var/log` on the server moves the tree there; *Uninstall* restores the rc file byte for byte.
+- [x] After *Install integration*, `cd /var/log` on the server moves the tree there; *Uninstall* restores the rc file byte for byte. (Install/uninstall through the real script in a scratch `$HOME`: rc with/without final newline, empty, missing, and edited after install; rc-loaded scripts checked for recursion and marks in bash and zsh; the tree follows the server's OSC 7, verified with a simulated one. Not run against a real server's rc.)
 - [x] The monitor switcher shows *This PC* and *web1*; web1's CPU/memory match `top` on the server within a few %. (Live against a local test `sshd`: same numbers as the local monitor of that machine.)
 - [x] An agent (e.g. Claude Code) running on the server appears under *web1* in the agents panel.
 - [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
@@ -132,7 +138,13 @@ always labeled so you know which machine you are looking at.
 - [ ] Windows client with key auth: works; password-only server: clear *Needs key-based login* message.
 - [ ] No remote pane → 0 extra threads, 0% idle CPU.
 
+## Pending
+
+- **Login reuse on Linux** (`ControlMaster` for connections Mao-Term opens): the channel logs in
+  on its own today (keys/agent; `BatchMode`), on both OSes.
+- Testing the agent script with `dash`/busybox, and everything on a Windows client.
+
 ## Open questions
 
-- How often to refresh remote agents when only the agents panel is open (2 s like local, or 5 s)?
-- Should *Install integration* also be offered from the SSH panel's context menu?
+- None (agents refresh every 2 s like local; *Install integration* lives in the tree header and
+  the palette).

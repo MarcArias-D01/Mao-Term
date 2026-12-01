@@ -65,6 +65,12 @@ struct Conn {
     listing: Vec<String>,
     /// Files read for the document viewer, waiting to be opened.
     reads: Vec<(String, Result<Vec<u8>, String>)>,
+    /// The server's login shell (`bash`, `zsh`…), once known.
+    shell: Option<String>,
+    /// Requests waiting for the channel to be ready (it opens for them).
+    queue: Vec<Request>,
+    /// Results of installing/removing the integration: (ok, message).
+    notices: Vec<(bool, String)>,
 }
 
 impl Conn {
@@ -83,6 +89,16 @@ impl Conn {
             listings: HashMap::new(),
             listing: Vec::new(),
             reads: Vec::new(),
+            shell: None,
+            queue: Vec::new(),
+            notices: Vec::new(),
+        }
+    }
+
+    /// Sends what waited for the channel.
+    fn flush(&mut self) {
+        for req in std::mem::take(&mut self.queue) {
+            self.send(req);
         }
     }
 
@@ -114,7 +130,19 @@ impl Remotes {
         now: Instant,
         on: &(impl Fn(String, Event) + Clone + Send + 'static),
     ) -> Option<Instant> {
-        for host in needs.sys.iter().chain(&needs.ps).chain(&needs.files) {
+        let queued: Vec<String> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| !c.queue.is_empty())
+            .map(|(h, _)| h.clone())
+            .collect();
+        for host in needs
+            .sys
+            .iter()
+            .chain(&needs.ps)
+            .chain(&needs.files)
+            .chain(&queued)
+        {
             let conn = self
                 .conns
                 .entry(host.clone())
@@ -139,7 +167,7 @@ impl Remotes {
         let mut wake: Option<Instant> = None;
         let mut soon = |t: Instant| wake = Some(wake.map_or(t, |w| w.min(t)));
         self.conns.retain(|host, conn| {
-            if needs.wants(host) {
+            if needs.wants(host) || !conn.queue.is_empty() {
                 return true;
             }
             if now.saturating_duration_since(conn.last_needed) >= IDLE {
@@ -155,6 +183,7 @@ impl Remotes {
             if conn.state != State::Ready {
                 continue;
             }
+            conn.flush();
             let sys = needs.sys.as_deref() == Some(host.as_str());
             let ps = needs.ps.iter().any(|h| h == host);
             if !sys && !ps {
@@ -184,11 +213,33 @@ impl Remotes {
                 conn.state = State::Ready;
                 conn.next_sample = now;
                 conn.send(Request::Home);
+                conn.send(Request::Shell);
+                conn.flush();
             }
             Event::Reply {
                 request, ok, body, ..
             } => match request {
                 Request::Home => conn.home = Some(body.trim().to_owned()),
+                Request::Shell => conn.shell = Some(body.trim().to_owned()),
+                Request::Install { rc, .. } => conn.notices.push(if ok {
+                    (true, format!("Integration installed on {host} (~/{rc})."))
+                } else {
+                    (
+                        false,
+                        format!("Could not install on {host}: {}", body.trim()),
+                    )
+                }),
+                Request::Uninstall { rc } => conn.notices.push(if ok {
+                    (
+                        true,
+                        format!("Integration removed from {host} (~/{rc} restored)."),
+                    )
+                } else {
+                    (
+                        false,
+                        format!("Could not uninstall on {host}: {}", body.trim()),
+                    )
+                }),
                 Request::Sys => {
                     conn.sys_in_flight = false;
                     conn.snap = parse::sys(&body).map(|raw| conn.metrics.push(raw, now));
@@ -268,15 +319,41 @@ impl Remotes {
         conn.listings.get(path)
     }
 
+    /// Sends `req` to `host` as soon as its channel is ready (opening it if
+    /// needed, on the next [`Self::sync`]).
+    pub fn queue(&mut self, host: &str, req: Request) {
+        let conn = self
+            .conns
+            .entry(host.to_owned())
+            .or_insert_with(|| Conn::new(Instant::now()));
+        conn.queue.push(req);
+        if conn.state == State::Ready {
+            conn.flush();
+        }
+    }
+
     /// Reads a file (up to `max` bytes) for the viewer; see [`Self::take_reads`].
-    pub fn read(&mut self, host: &str, path: &str, max: u64) -> bool {
-        self.conns.get_mut(host).is_some_and(|c| {
-            c.state == State::Ready
-                && c.send(Request::Read {
-                    path: path.to_owned(),
-                    max,
-                })
-        })
+    pub fn read(&mut self, host: &str, path: &str, max: u64) {
+        self.queue(
+            host,
+            Request::Read {
+                path: path.to_owned(),
+                max,
+            },
+        );
+    }
+
+    /// The server's login shell name, once known.
+    pub fn shell(&self, host: &str) -> Option<&str> {
+        self.conns.get(host)?.shell.as_deref()
+    }
+
+    /// Install/uninstall results since the last call.
+    pub fn take_notices(&mut self, host: &str) -> Vec<(bool, String)> {
+        self.conns
+            .get_mut(host)
+            .map(|c| std::mem::take(&mut c.notices))
+            .unwrap_or_default()
     }
 
     /// Files read since the last call: (path, contents or error).

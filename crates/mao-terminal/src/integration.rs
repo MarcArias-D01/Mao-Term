@@ -14,6 +14,45 @@ const ZSH_RC: &str = include_str!("../../../shell-integration/zsh/.zshrc");
 const ONI_ANSI: &str = include_str!("../../../shell-integration/oni.ans");
 const ONI_ASCII: &str = include_str!("../../../shell-integration/oni.txt");
 
+/// What installing the integration on a server needs for one shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteSetup {
+    /// Files for `~/.config/mao-term/` on the server: (name, contents).
+    pub files: Vec<(&'static str, &'static str)>,
+    /// The rc file that loads them, relative to `$HOME`.
+    pub rc: &'static str,
+    /// The line added to it.
+    pub line: &'static str,
+}
+
+/// The server setup for `kind`; `None` for shells we can't integrate.
+pub fn remote_setup(kind: ShellKind) -> Option<RemoteSetup> {
+    let oni = [("oni.ans", ONI_ANSI), ("oni.txt", ONI_ASCII)];
+    let (script, rc, line) = match kind {
+        ShellKind::Bash => (
+            ("mao.bash", BASH),
+            ".bashrc",
+            r#"case $- in *i*) MAO_FROM_RC=1; export MAO_INTEGRATION_DIR="$HOME/.config/mao-term"; . "$MAO_INTEGRATION_DIR/mao.bash"; unset MAO_FROM_RC;; esac"#,
+        ),
+        ShellKind::Zsh => (
+            ("mao.zsh", ZSH_RC),
+            ".zshrc",
+            r#"[[ -o interactive ]] && { MAO_FROM_RC=1; export MAO_INTEGRATION_DIR="$HOME/.config/mao-term"; source "$MAO_INTEGRATION_DIR/mao.zsh"; unset MAO_FROM_RC; }"#,
+        ),
+        ShellKind::Fish => (
+            ("mao.fish", FISH),
+            ".config/fish/config.fish",
+            r#"status is-interactive; and set -gx MAO_INTEGRATION_DIR $HOME/.config/mao-term; and source $MAO_INTEGRATION_DIR/mao.fish"#,
+        ),
+        ShellKind::PowerShell | ShellKind::Other => return None,
+    };
+    Some(RemoteSetup {
+        files: std::iter::once(script).chain(oni).collect(),
+        rc,
+        line,
+    })
+}
+
 /// Environment variable with the folder of the integration files, so the
 /// scripts' `mao` function finds them.
 pub const DIR_ENV: &str = "MAO_INTEGRATION_DIR";

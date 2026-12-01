@@ -439,6 +439,13 @@ impl Win {
         if let Some(r) = remote {
             self.sidebar.files.remote_note =
                 crate::remote::state_label(&r.host, self.remotes.state(&r.host));
+            self.sidebar.files.install_offer = !r.reports
+                && self
+                    .remotes
+                    .shell(&r.host)
+                    .map(mao_terminal::ShellKind::detect)
+                    .and_then(mao_terminal::integration::remote_setup)
+                    .is_some();
             let root = r
                 .cwd
                 .or_else(|| self.remotes.home(&r.host).map(str::to_owned));
@@ -597,7 +604,9 @@ impl Win {
             | FileAction::EditSshConfig
             | FileAction::SaveAndClose
             | FileAction::CloseWithoutSaving
-            | FileAction::QuitWithoutSaving => {}
+            | FileAction::QuitWithoutSaving
+            | FileAction::InstallIntegration
+            | FileAction::UninstallIntegration => {}
         }
     }
 
@@ -1521,6 +1530,8 @@ impl Win {
                 self.window.request_redraw();
             }
             Action::EditSshConfig => self.edit_ssh_config(config),
+            Action::InstallServerIntegration => self.confirm_integration(true),
+            Action::UninstallServerIntegration => self.confirm_integration(false),
             Action::SummonMascot => {
                 if let Some(tab) = self.ws.active_tab() {
                     let seed = std::time::SystemTime::now()
@@ -2242,6 +2253,98 @@ impl Win {
         }
     }
 
+    /// The focused pane's server, its shell's integration setup and rc file.
+    fn integration_target(&self) -> Option<(String, Option<&'static str>)> {
+        let host = self.ws.focused_pane()?.remote.as_ref()?.host.clone();
+        let rc = self
+            .remotes
+            .shell(&host)
+            .map(mao_terminal::ShellKind::detect)
+            .and_then(mao_terminal::integration::remote_setup)
+            .map(|setup| setup.rc);
+        Some((host, rc))
+    }
+
+    /// Asks before installing/removing the integration on the focused pane's
+    /// server, naming the file that changes.
+    fn confirm_integration(&mut self, install: bool) {
+        let Some((host, rc)) = self.integration_target() else {
+            tracing::info!("the focused pane is not on a server");
+            return;
+        };
+        let Some(rc) = rc else {
+            let shell = self.remotes.shell(&host).unwrap_or("its shell").to_owned();
+            let lines = vec![
+                format!("Can't integrate with {shell} on {host}."),
+                "Supported: bash, zsh, fish.".to_owned(),
+            ];
+            if let Some(id) = self.ws.focused_id() {
+                self.mascot.show(
+                    id,
+                    mascot::Mood::Error,
+                    lines,
+                    mascot::HOLD_FINISHED,
+                    Instant::now(),
+                );
+            }
+            return;
+        };
+        let (w, h) = (self.layout.status.right(), self.layout.status.y);
+        let x = (self.cursor.x as f32).min(w - 320.0).max(0.0);
+        let y = (self.cursor.y as f32).min(h - 80.0).max(0.0);
+        self.context = Some(ContextMenu::install(x, y, &host, rc, install));
+        self.window.request_redraw();
+    }
+
+    /// Sends the (confirmed) install/uninstall to `host`.
+    fn run_integration(&mut self, host: &str, install: bool) {
+        let Some(mao_terminal::integration::RemoteSetup { files, rc, line }) = self
+            .remotes
+            .shell(host)
+            .map(mao_terminal::ShellKind::detect)
+            .and_then(mao_terminal::integration::remote_setup)
+        else {
+            return;
+        };
+        let req = if install {
+            mao_remote::Request::Install {
+                rc: rc.to_owned(),
+                line: line.to_owned(),
+                files: files
+                    .into_iter()
+                    .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+                    .collect(),
+            }
+        } else {
+            mao_remote::Request::Uninstall { rc: rc.to_owned() }
+        };
+        self.remotes.queue(host, req);
+    }
+
+    /// Install/uninstall results from `host`: Maō says how it went.
+    fn show_remote_notices(&mut self, host: &str) {
+        for (ok, message) in self.remotes.take_notices(host) {
+            let mut lines = vec![message];
+            if ok && lines[0].starts_with("Integration installed") {
+                lines.push("Reconnect, or run there: exec $SHELL -l".to_owned());
+            }
+            let anchor = self
+                .pane_on(host)
+                .map(|(id, _)| id)
+                .or(self.ws.focused_id());
+            if let Some(id) = anchor {
+                let mood = if ok {
+                    mascot::Mood::Success
+                } else {
+                    mascot::Mood::Error
+                };
+                self.mascot
+                    .show(id, mood, lines, mascot::HOLD_SUMMON, Instant::now());
+            }
+            self.window.request_redraw();
+        }
+    }
+
     /// Reads a server file for the viewer (opened read-only when it arrives).
     fn open_remote_file(&mut self, path: &std::path::Path) {
         if let Some(host) = self.sidebar.files.machine.clone() {
@@ -2379,6 +2482,7 @@ impl Win {
             | Hit::SidebarRow(_)
             | Hit::Mascot
             | Hit::SshEditConfig
+            | Hit::RemoteInstall
             | Hit::MonitorMachine(_) => CursorIcon::Pointer,
             Hit::Settings | Hit::SettingsRow(_) => CursorIcon::Default,
             Hit::None | Hit::Palette | Hit::Sidebar | Hit::Context => CursorIcon::Default,
@@ -2618,6 +2722,11 @@ impl Win {
                         }
                     }
                     FileAction::QuitWithoutSaving => return Flow::Quit,
+                    FileAction::InstallIntegration | FileAction::UninstallIntegration => {
+                        if let Some(host) = &menu.ssh {
+                            self.run_integration(host, action == FileAction::InstallIntegration);
+                        }
+                    }
                     _ => self.file_action(config, action, &menu.target),
                 }
             }
@@ -2801,6 +2910,7 @@ impl Win {
                 }
             }
             (Hit::SshEditConfig, MouseButton::Left) => self.edit_ssh_config(config),
+            (Hit::RemoteInstall, MouseButton::Left) => self.confirm_integration(true),
             (Hit::MonitorMachine(i), MouseButton::Left) => {
                 let monitor = &mut self.sidebar.monitor;
                 monitor.machine = i
@@ -3034,6 +3144,24 @@ impl Win {
                 }
             }
             TerminalEvent::Exited(code) => pane.on_shell_exit(code),
+            TerminalEvent::Shell(mao_terminal::ShellEvent::Open(path)) if pane.remote.is_some() => {
+                // `mao open` on a server: that server's file, read-only.
+                let host = pane
+                    .remote
+                    .as_ref()
+                    .map(|r| r.host.clone())
+                    .unwrap_or_default();
+                // (Windows turned `file://host/p` into `\\host\p`: back to `/p`.)
+                let mut remote_path = path.to_string_lossy().replace('\\', "/");
+                if let Some(rest) = remote_path.strip_prefix("//") {
+                    remote_path = rest
+                        .find('/')
+                        .map_or_else(|| "/".to_owned(), |i| rest[i..].to_owned());
+                }
+                tracing::debug!(host, remote_path, "mao open on a server");
+                self.remotes.read(&host, &remote_path, REMOTE_FILE_LIMIT);
+                self.window.request_redraw();
+            }
             TerminalEvent::Shell(mao_terminal::ShellEvent::Open(path)) => {
                 tracing::debug!(path = %path.display(), "mao open");
                 // Opened by the caller, which has the config.
@@ -3526,6 +3654,7 @@ impl ApplicationHandler<UserEvent> for App {
                     w.refresh_agents();
                     w.feed_remote_tree();
                     w.open_remote_reads(&self.config, &host);
+                    w.show_remote_notices(&host);
                     if w.sidebar.visible {
                         w.window.request_redraw();
                     }

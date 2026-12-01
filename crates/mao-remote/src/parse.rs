@@ -32,6 +32,28 @@ pub fn list(body: &str) -> Vec<Entry> {
         .collect()
 }
 
+/// Standard base64 with padding, on one line.
+pub fn base64_encode(data: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// Decodes base64 (line breaks allowed). `None` if it isn't base64.
 pub fn base64(text: &str) -> Option<Vec<u8>> {
     let value = |c: u8| -> Option<u32> {
@@ -357,6 +379,10 @@ mod tests {
         assert_eq!(base64("AP8=").as_deref(), Some(&b"\x00\xff"[..]));
         assert_eq!(base64("").as_deref(), Some(&b""[..]));
         assert_eq!(base64("not*base64"), None);
+        for data in [&b""[..], b"a", b"ab", b"abc", b"\x00\xff\x10hello world"] {
+            assert_eq!(base64(&base64_encode(data)).as_deref(), Some(data));
+        }
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
     }
 
     #[test]

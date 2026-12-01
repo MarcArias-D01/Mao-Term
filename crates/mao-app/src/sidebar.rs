@@ -303,6 +303,9 @@ pub struct Files {
     pub relist: Vec<PathBuf>,
     /// Server mode: a line about its connection while nothing can be shown.
     pub remote_note: Option<String>,
+    /// Server mode: the server doesn't report its folder and Mao-Term can
+    /// install the integration for its shell (shows *Follow folders*).
+    pub install_offer: bool,
 }
 
 impl Files {

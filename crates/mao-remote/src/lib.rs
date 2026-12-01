@@ -27,6 +27,17 @@ pub enum Request {
     Sys,
     /// Processes, with the working folders the user may see.
     Ps,
+    /// The login shell's name (`bash`, `zsh`, `fish`…).
+    Shell,
+    /// Installs the shell integration: `files` into `~/.config/mao-term/`, and
+    /// `line` in a marked block of `rc` (relative to `$HOME`).
+    Install {
+        rc: String,
+        line: String,
+        files: Vec<(String, Vec<u8>)>,
+    },
+    /// Takes the integration out of `rc` again (exactly, if untouched).
+    Uninstall { rc: String },
 }
 
 impl Request {
@@ -37,6 +48,18 @@ impl Request {
             Self::Read { path, max } => format!("{id} cat {max} {path}"),
             Self::Sys => format!("{id} sys"),
             Self::Ps => format!("{id} ps"),
+            Self::Shell => format!("{id} shell"),
+            Self::Install { rc, line, files } => {
+                let mut out = format!(
+                    "{id} install {rc} {}",
+                    parse::base64_encode(line.as_bytes())
+                );
+                for (name, data) in files {
+                    out.push_str(&format!(" {name}={}", parse::base64_encode(data)));
+                }
+                out
+            }
+            Self::Uninstall { rc } => format!("{id} uninstall {rc}"),
         }
     }
 }
@@ -394,6 +417,112 @@ mod tests {
             .expect("this test process");
         assert!(mine.cwd.is_some());
         assert!(procs.iter().any(|p| p.parent == Some(me)), "the sh child");
+    }
+
+    /// The script with `HOME` pointing at a scratch folder.
+    #[cfg(unix)]
+    fn local_with_home(home: &std::path::Path) -> (Channel, mpsc::Receiver<Event>) {
+        let (tx, rx) = mpsc::channel();
+        let mut cmd = Command::new("sh");
+        cmd.arg("-s").env("HOME", home).env("SHELL", "/bin/zsh");
+        let ch = Channel::spawn(cmd, move |e| {
+            let _ = tx.send(e);
+        })
+        .expect("sh runs");
+        assert_eq!(next(&rx), Event::Ready);
+        (ch, rx)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_and_uninstall_restore_the_rc_byte_for_byte() {
+        let install = |rc: &str| Request::Install {
+            rc: rc.into(),
+            line: r#"[[ -o interactive ]] && source "$HOME/.config/mao-term/mao.zsh""#.into(),
+            files: vec![
+                ("mao.zsh".into(), b"echo hi\n".to_vec()),
+                ("oni.txt".into(), b"\x00\xffart".to_vec()),
+            ],
+        };
+        for original in [
+            Some("export A=1\n"),
+            Some("no final newline"),
+            Some(""),
+            None,
+        ] {
+            let home = std::env::temp_dir().join(format!(
+                "mao-remote-home-{}-{}",
+                std::process::id(),
+                original.map_or(9, str::len)
+            ));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let rc = home.join(".zshrc");
+            if let Some(text) = original {
+                std::fs::write(&rc, text).unwrap();
+            }
+            let (mut ch, rx) = local_with_home(&home);
+            ch.request(Request::Shell).unwrap();
+            assert_eq!(reply(&rx).2.trim(), "zsh");
+
+            ch.request(install(".zshrc")).unwrap();
+            let (_, ok, body) = reply(&rx);
+            assert!(ok, "{body}");
+            let text = std::fs::read_to_string(&rc).unwrap();
+            assert!(
+                text.contains("# >>> mao-term integration >>>\n[[ -o interactive ]]"),
+                "{text:?}"
+            );
+            assert_eq!(
+                std::fs::read(home.join(".config/mao-term/oni.txt")).unwrap(),
+                b"\x00\xffart"
+            );
+            // Installing twice adds nothing.
+            ch.request(install(".zshrc")).unwrap();
+            let _ = reply(&rx);
+            assert_eq!(std::fs::read_to_string(&rc).unwrap(), text);
+
+            ch.request(Request::Uninstall {
+                rc: ".zshrc".into(),
+            })
+            .unwrap();
+            let (_, ok, body) = reply(&rx);
+            assert!(ok, "{body}");
+            match original {
+                Some(o) => assert_eq!(std::fs::read_to_string(&rc).unwrap(), o),
+                None => assert!(!rc.exists()),
+            }
+            assert!(!home.join(".config/mao-term").exists());
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_keeps_later_edits() {
+        let home = std::env::temp_dir().join(format!("mao-remote-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let rc = home.join(".bashrc");
+        std::fs::write(&rc, "a\n").unwrap();
+        let (mut ch, rx) = local_with_home(&home);
+        ch.request(Request::Install {
+            rc: ".bashrc".into(),
+            line: "true".into(),
+            files: vec![],
+        })
+        .unwrap();
+        let _ = reply(&rx);
+        let mut text = std::fs::read_to_string(&rc).unwrap();
+        text.push_str("b\n");
+        std::fs::write(&rc, &text).unwrap();
+        ch.request(Request::Uninstall {
+            rc: ".bashrc".into(),
+        })
+        .unwrap();
+        let _ = reply(&rx);
+        assert_eq!(std::fs::read_to_string(&rc).unwrap(), "a\nb\n");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
