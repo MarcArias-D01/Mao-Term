@@ -44,3 +44,8 @@ Always in `--release` (a `profiling` profile with symbols: `debug = "line-tables
 - Recomputing chrome layout when neither size nor state changed.
 - `thread::sleep` in polling loops (use blocking channels or event loop timers).
 - Holding the `Term` lock while submitting to the GPU.
+- Cloning an `EventLoopProxy` in a per-iteration or per-frame path (`about_to_wait`, `draw`)
+  when the clone may be dropped unused: on Wayland, calloop **pings the loop when a sender is
+  dropped**, and while a `WaitUntil` timer is set winit runs a full iteration for that wake-up —
+  it spun a core at 100% (remote panels, fixed). Build callbacks once and keep them, or clone
+  only right before the thread/service that needs it is created.

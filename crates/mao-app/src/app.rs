@@ -353,11 +353,19 @@ impl App {
             }),
             detectors: Arc::new(detectors(&self.config)),
             local_agents: Vec::new(),
-            remotes: crate::remote::Remotes::new(if self.config.ssh.reuse_login {
-                mao_ssh::shared_login_options()
-            } else {
-                Vec::new()
-            }),
+            remotes: {
+                let proxy = self.proxy.clone();
+                crate::remote::Remotes::new(
+                    if self.config.ssh.reuse_login {
+                        mao_ssh::shared_login_options()
+                    } else {
+                        Vec::new()
+                    },
+                    Arc::new(move |host, event| {
+                        let _ = proxy.send_event(UserEvent::Remote(host, event));
+                    }),
+                )
+            },
             panel_hits: crate::panels::PanelHits::default(),
             mascot: crate::mascot::Mascot::default(),
             mascot_place: None,
@@ -465,8 +473,12 @@ impl Win {
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
         });
         if let Some(root) = root {
-            let proxy = self.proxy.clone();
-            self.sidebar.files.activate(&root, move || {
+            // Cloned only when the service is created: dropping an unused
+            // proxy clone on every frame would wake the event loop (calloop
+            // pings on drop).
+            let proxy = &self.proxy;
+            self.sidebar.files.activate(&root, || {
+                let proxy = proxy.clone();
                 mao_fs::FsService::new(move |e| {
                     let _ = proxy.send_event(UserEvent::Fs(e));
                 })
@@ -2439,11 +2451,7 @@ impl Win {
             self.refresh_monitor();
         }
         let needs = self.remote_needs();
-        let proxy = self.proxy.clone();
-        let on = move |host: String, event: mao_remote::Event| {
-            let _ = proxy.send_event(UserEvent::Remote(host, event));
-        };
-        let wake = self.remotes.sync(&needs, Instant::now(), &on);
+        let wake = self.remotes.sync(&needs, Instant::now());
         // The chips follow the panes' connections.
         if self.sidebar.visible && self.sidebar.panel == Panel::Monitor {
             let before = self.sidebar.monitor.machines.clone();

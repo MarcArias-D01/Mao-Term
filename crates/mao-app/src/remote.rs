@@ -126,32 +126,34 @@ impl Conn {
     }
 }
 
+/// Delivers a channel's events (to the event loop).
+pub type Notify = Arc<dyn Fn(String, Event) + Send + Sync>;
+
 /// The channels, keyed by host (as typed after `ssh`).
-#[derive(Default)]
 pub struct Remotes {
     conns: HashMap<String, Conn>,
     /// Extra `ssh` options for the channels (a shared login, `[ssh] reuse_login`).
     pub ssh_options: Vec<String>,
+    /// Made once: cloning and dropping an `EventLoopProxy` on every tick wakes
+    /// the event loop (calloop pings on drop), which spun at 100% CPU while a
+    /// timer was set.
+    notify: Notify,
 }
 
 impl Remotes {
-    /// Channels that add `ssh_options` to their `ssh` command.
-    pub fn new(ssh_options: Vec<String>) -> Self {
+    /// Channels that add `ssh_options` to their `ssh` command and report
+    /// through `notify`.
+    pub fn new(ssh_options: Vec<String>, notify: Notify) -> Self {
         Self {
             conns: HashMap::new(),
             ssh_options,
+            notify,
         }
     }
 
     /// Opens/closes channels for `needs` and sends the requests that are
-    /// due. `on` delivers the channels' events (to the event loop). Returns
-    /// when to call again (`None` = nothing to do: no timer).
-    pub fn sync(
-        &mut self,
-        needs: &Needs,
-        now: Instant,
-        on: &(impl Fn(String, Event) + Clone + Send + 'static),
-    ) -> Option<Instant> {
+    /// due. Returns when to call again (`None` = nothing to do: no timer).
+    pub fn sync(&mut self, needs: &Needs, now: Instant) -> Option<Instant> {
         let mut first_wake: Option<Instant> = None;
         let queued: Vec<String> = self
             .conns
@@ -187,7 +189,7 @@ impl Remotes {
             }
             if !waiting && (conn.state == State::Closed || retry) {
                 let host2 = host.clone();
-                let on = on.clone();
+                let on = self.notify.clone();
                 // `MAO_SSH_DIR` (tests) also stands in for `~/.ssh/config` here.
                 let config = std::env::var_os("MAO_SSH_DIR")
                     .map(|d| std::path::PathBuf::from(d).join("config"));

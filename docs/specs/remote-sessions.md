@@ -139,7 +139,7 @@ always labeled so you know which machine you are looking at.
 - [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
 - [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [ ] Windows client with key auth: works; password-only server: clear *Needs key-based login* message.
-- [ ] No remote pane → 0 extra threads, 0% idle CPU.
+- [x] No remote pane → 0 extra threads, 0% idle CPU. Measured with a remote pane too (release, 10 s idle): explorer 2 ticks, agents 13, monitor showing the server 7 (local sampling stops meanwhile).
 
 ## Pending
 

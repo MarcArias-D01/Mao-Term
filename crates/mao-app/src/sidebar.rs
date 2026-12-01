@@ -71,9 +71,12 @@ impl Sidebar {
 
     /// What the system sampler must collect for the panel on screen.
     pub fn interest(&self) -> mao_sysmon::Interest {
+        // The monitor showing a server needs nothing from this PC.
+        let local_monitor =
+            self.visible && self.panel == Panel::Monitor && self.monitor.machine.is_none();
         mao_sysmon::Interest {
-            metrics: self.visible && self.panel == Panel::Monitor,
-            processes: self.visible && matches!(self.panel, Panel::Agents | Panel::Monitor),
+            metrics: local_monitor,
+            processes: local_monitor || (self.visible && self.panel == Panel::Agents),
         }
     }
 }
