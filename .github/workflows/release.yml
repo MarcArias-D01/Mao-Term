@@ -85,6 +85,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only for the notes in docs/releases/.
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -95,7 +97,13 @@ jobs:
       - name: draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" dist/*
-          --repo "$GITHUB_REPOSITORY" --draft --generate-notes
-          --title "Mao-Term ${GITHUB_REF_NAME#v}"
+        # Hand-written notes in docs/releases/<tag>.md when there are any,
+        # followed by the generated list of changes.
+        run: |
+          notes=()
+          if [ -f "docs/releases/$GITHUB_REF_NAME.md" ]; then
+            notes=(--notes-file "docs/releases/$GITHUB_REF_NAME.md")
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --draft --generate-notes "${notes[@]}" \
+            --title "Mao-Term ${GITHUB_REF_NAME#v}"

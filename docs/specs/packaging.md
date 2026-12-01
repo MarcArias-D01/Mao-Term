@@ -38,7 +38,7 @@ cd crates/mao-app && cargo packager --release --formats nsis        # Windows
 cd crates/mao-app && cargo packager --release --formats deb,appimage # Linux
 ```
 
-Packages land in `target/release/`. Releasing: bump `version` in the root `Cargo.toml`, commit, `git tag v<version>`, push the tag, review and publish the draft release.
+Packages land in `target/release/`. Releasing: bump `version` in the root `Cargo.toml`, write `docs/releases/v<version>.md` (it heads the release notes), commit, `git tag v<version>`, push the tag, review and publish the draft release.
 
 ## Technical design
 

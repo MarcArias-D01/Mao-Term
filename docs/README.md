@@ -7,6 +7,7 @@
 | [roadmap.md](roadmap.md) | Milestones and status. |
 | [decisions/](decisions/) | ADRs (Architecture Decision Records). |
 | [specs/](specs/) | One spec per feature. |
+| [releases/](releases/) | Release notes, one file per tag (`v<version>.md`), used by the release workflow. |
 | [skills/](skills/) | Skills for coding agents. |
 
 ## Specs
