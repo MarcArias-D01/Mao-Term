@@ -291,10 +291,15 @@ fn close_reason(stderr: &str) -> Closed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The channel tests need a POSIX `sh`, so their helpers are Unix-only too
+    // (unused code fails clippy on Windows).
+    #[cfg(unix)]
     use std::sync::mpsc;
+    #[cfg(unix)]
     use std::time::Duration;
 
     /// The script run by a local `sh`, as `ssh host sh -s` would run it.
+    #[cfg(unix)]
     fn local() -> (Channel, mpsc::Receiver<Event>) {
         let (tx, rx) = mpsc::channel();
         let mut cmd = Command::new("sh");
@@ -306,10 +311,12 @@ mod tests {
         (ch, rx)
     }
 
+    #[cfg(unix)]
     fn next(rx: &mpsc::Receiver<Event>) -> Event {
         rx.recv_timeout(Duration::from_secs(10)).expect("an event")
     }
 
+    #[cfg(unix)]
     fn reply(rx: &mpsc::Receiver<Event>) -> (Request, bool, String) {
         loop {
             if let Event::Reply {
