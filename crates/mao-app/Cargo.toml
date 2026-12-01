@@ -47,6 +47,9 @@ productName = "Mao-Term"
 # Also the Windows AppUserModelID (platform::APP_ID; a test keeps them equal).
 identifier = "io.github.marcarias-d01.mao-term"
 publisher = "Mao-Term"
+# The .deb `Maintainer` field (Debian requires one).
+authors = ["Mao-Term contributors"]
+longDescription = "A modern, GPU-rendered terminal with autocomplete as you type, tabs and split panes, a file tree, document viewer, SSH manager, AI agents panel and system monitor."
 homepage = "https://github.com/MarcArias-D01/Mao-Term"
 category = "DeveloperTool"
 beforePackagingCommand = "cargo build --release --locked -p mao-app"

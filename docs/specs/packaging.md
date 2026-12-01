@@ -46,6 +46,8 @@ Packages land in `target/release/`. Releasing: bump `version` in the root `Cargo
 - Icons: `assets/icon/make_icon.py` also writes `assets/icon/linux/mao-{32,48,64,128,256}.png` for the hicolor theme; the NSIS installer uses `mao.ico`.
 - `assets/linux/mao-term.desktop`: Handlebars template for the `.desktop` file.
 - `platform::init_process()` (before any window) sets the AppUserModelID on Windows; `platform::window_attributes()` sets the Wayland/X11 name on Linux.
+- AppImage: cargo-packager caches `AppRun` with mode 0764, and appimagetool (since 2026-11) refuses an `AppRun` that others can't execute. The workflow puts `AppRun` in the cache with mode 0755 before packaging; locally: `chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-x86_64`.
+- `.deb` `Maintainer` comes from `authors` in the packager config.
 - `.github/workflows/release.yml`: matrix `windows-latest` (nsis) and `ubuntu-22.04` (deb, appimage; oldest runner → lowest glibc); checks the tag equals the Cargo version; prints `ldd` of the Linux binary; a final job drafts the release.
 
 ## Performance
@@ -59,7 +61,7 @@ No runtime cost: one Win32 call at startup on Windows; a window attribute on Lin
 - [x] The installed app starts (GPU, shell, logs OK).
 - [ ] The window groups with its pinned Start-menu shortcut in the taskbar (manual check).
 - [ ] `.deb` installs on Ubuntu 22.04+ and the launcher shows Mao-Term with its icon.
-- [ ] AppImage starts on a desktop distro without installing anything.
+- [x] AppImage starts on a desktop distro without installing anything (verified: Arch, Wayland, 9.4 MB, 0.1.0).
 - [ ] A `v*` tag produces a draft release with the three packages and `SHA256SUMS`.
 
 ## Open questions

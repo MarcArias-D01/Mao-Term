@@ -41,6 +41,16 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
             exit 1
           fi
+      # cargo-packager downloads AppRun with mode 0764, and appimagetool (since
+      # 2026-11) refuses an AppRun others can't execute. A tool already in its
+      # cache is reused as is, so fetch it first with mode 0755.
+      - name: AppRun with mode 0755
+        if: runner.os == 'Linux'
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/AppRun-x86_64" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$dir/AppRun-x86_64"
       - name: package
         working-directory: crates/mao-app
         env:
