@@ -34,7 +34,7 @@ Open and read documents without leaving the terminal: a README, a log, an image,
 
 ## Out of scope
 
-- Editing (Future).
+- Editing: see [document-editing](document-editing.md).
 - PDF, Office (Future; PDF would require pdfium or similar).
 - HTML rendering.
 

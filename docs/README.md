@@ -25,6 +25,9 @@
 | [config-theming](specs/config-theming.md) | M0–M7 | In progress |
 | [mascot](specs/mascot.md) | Pre-M7 | Done (v1) |
 | [packaging](specs/packaging.md) | M7 | In progress |
+| [ssh-manager](specs/ssh-manager.md) | Pre-M7 | Approved |
+| [document-editing](specs/document-editing.md) | M5 (follow-up) | Approved |
+| [remote-sessions](specs/remote-sessions.md) | Post-M7 | Approved |
 
 ## Decisions
 
@@ -37,5 +40,7 @@
 | [0005](decisions/0005-bottom-input-box.md) | Warp-style input box at the bottom of the pane | Accepted |
 | [0006](decisions/0006-app-icon.md) | App icon: pixel-art source, embedded with `embed-resource` | Accepted |
 | [0007](decisions/0007-packaging.md) | Installers with `cargo-packager`: NSIS (Windows), .deb + AppImage (Linux) | Accepted |
+| [0008](decisions/0008-ssh-config-source-of-truth.md) | SSH hosts live in `~/.ssh/config`, edited as a file | Accepted |
+| [0009](decisions/0009-remote-data-channel.md) | Remote panel data over a second system `ssh` running a POSIX script | Accepted |
 
 Spec statuses: `Draft` → `Approved` → `In progress` → `Done`.
