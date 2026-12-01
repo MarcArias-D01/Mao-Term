@@ -1,6 +1,6 @@
 # Spec: Editing in document panes
 
-- **Status:** In progress (editing and saving done; find & replace pending)
+- **Status:** Done (v1)
 - **Milestone:** M5 (follow-up)
 - **Crates:** `mao-docs` (`edit`, `text`, `service`), `mao-app` (`docpane.rs`)
 - **Related:** [document-viewer](document-viewer.md), [ssh-manager](ssh-manager.md)
@@ -30,7 +30,10 @@ document tab, without opening another editor. Not an IDE: a solid, fast plain-te
 - Dirty state: `●` in the tab and the header; closing a dirty pane asks *Save and Close / Close
   Without Saving / Cancel*; quitting with unsaved documents asks *Quit Without Saving N Files /
   Cancel*.
-- Find & replace: the `Ctrl+F` bar gets a replace field (`Ctrl+H`): replace, replace all. *(Pending.)*
+- Find & replace: `Ctrl+H` opens the `Ctrl+F` bar with a replace field (`Find: … → Replace: …`,
+  `▏` marks the field that has the keys). Tab switches fields; Enter in the replace field replaces
+  the current match and moves to the next; Ctrl+Enter replaces all (one undo step). Matches are
+  found on the raw text (what gets replaced), case-insensitive, and drawn where they are shown.
 - External change while clean → the new text is taken (caret kept); while dirty → the header
   warns *Changed on disk — F5 reloads it, Ctrl+S keeps yours*. Our own save coming back through
   the watcher is recognized (same text as saved) and changes nothing.
@@ -93,7 +96,7 @@ document tab, without opening another editor. Not an IDE: a solid, fast plain-te
 - [x] External change while dirty shows the warning; nothing is lost without a choice (unit tests).
 - [x] Typing in a 10 MB log stays under 5 ms per keystroke (release): ~0.1 ms.
 - [x] Images/binaries (and lossy or truncated text) stay read-only.
-- [ ] Find & replace.
+- [x] Find & replace (unit test on text with tabs; replace one, replace all, undo).
 
 ## Open questions
 

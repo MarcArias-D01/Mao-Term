@@ -63,9 +63,12 @@ pub struct Pos {
 #[derive(Debug, Default)]
 pub struct Search {
     pub query: String,
-    /// (line, start byte, end byte), in document order.
+    /// (line, start byte, end byte) in the shown text, in document order.
     pub matches: Vec<(usize, usize, usize)>,
     pub current: usize,
+    /// Replacement text (find & replace mode), and whether keys edit it.
+    pub replace: Option<String>,
+    pub in_replace: bool,
 }
 
 /// An editing command (keys are mapped to these by the app).
@@ -1310,6 +1313,89 @@ impl DocPane {
         }
     }
 
+    /// Find & replace (editable documents only), typing into the replacement.
+    pub fn start_replace(&mut self) {
+        // (While loading it is allowed: the editor comes with the text.)
+        if self.doc.is_some() && !self.editable_view() {
+            self.start_search();
+            return;
+        }
+        let s = self.search.get_or_insert_with(Search::default);
+        s.replace.get_or_insert_with(String::new);
+        s.in_replace = !s.query.is_empty();
+        self.dirty = true;
+    }
+
+    /// Tab in the bar: switch between the find and replace fields.
+    pub fn toggle_search_field(&mut self) {
+        if let Some(s) = self.search.as_mut()
+            && s.replace.is_some()
+        {
+            s.in_replace = !s.in_replace;
+        }
+    }
+
+    /// Edits the field that has the keys (query or replacement).
+    pub fn search_type(&mut self, f: impl FnOnce(&mut String)) {
+        match self.search.as_mut() {
+            Some(s) if s.in_replace => {
+                if let Some(r) = s.replace.as_mut() {
+                    f(r);
+                }
+                self.dirty = true;
+            }
+            _ => self.search_edit(f),
+        }
+    }
+
+    /// Replaces the current match and moves on to the next one.
+    pub fn replace_current(&mut self) {
+        let Some((query, with, current)) = self
+            .search
+            .as_ref()
+            .and_then(|s| Some((s.query.clone(), s.replace.clone()?, s.current)))
+        else {
+            return;
+        };
+        if !self.editable_view() {
+            return;
+        }
+        let Some(ed) = self.editor.as_mut() else {
+            return;
+        };
+        let Some(&(a, b)) = ed.find_all(&query).get(current) else {
+            return;
+        };
+        ed.set_cursor(a, false);
+        ed.set_cursor(b, true);
+        self.edit(EditCmd::Paste(with));
+        // The next match now has this index (unless the replacement matches).
+        self.reveal_current();
+    }
+
+    /// Replaces every match (one undo step). Returns how many.
+    pub fn replace_all(&mut self) -> usize {
+        let Some((query, with)) = self
+            .search
+            .as_ref()
+            .and_then(|s| Some((s.query.clone(), s.replace.clone()?)))
+        else {
+            return 0;
+        };
+        if !self.editable_view() {
+            return 0;
+        }
+        let n = self
+            .editor
+            .as_mut()
+            .map_or(0, |ed| ed.replace_all(&query, &with));
+        if n > 0 {
+            self.editing = true;
+            self.after_edit();
+        }
+        n
+    }
+
     pub fn close_search(&mut self) {
         if self.search.take().is_some() {
             self.dirty = true;
@@ -1345,7 +1431,15 @@ impl DocPane {
             return;
         };
         let mut matches = Vec::new();
-        if !query.is_empty()
+        if self.editable_view()
+            && let Some(ed) = self.editor.as_ref()
+        {
+            // On the raw text (what replace changes), shown where it is drawn.
+            for (a, b) in ed.find_all(&query) {
+                let (sa, sb) = (self.shown_pos(a), self.shown_pos(b));
+                matches.push((sa.line, sa.byte, sb.byte));
+            }
+        } else if !query.is_empty()
             && let Some(text) = self.text()
         {
             for (i, line) in text.lines.iter().enumerate() {
@@ -1592,6 +1686,45 @@ mod tests {
         p.set_document(loaded("a\nb\n"));
         assert!(!p.conflict);
         assert_eq!(row(&p, 1), " 2 b");
+    }
+
+    #[test]
+    fn find_and_replace_on_the_raw_text() {
+        let mut p = editable(
+            "a	foo
+Foo bar foo
+",
+        );
+        p.start_replace();
+        p.search_type(|q| q.push_str("foo"));
+        assert_eq!(p.search.as_ref().map(|s| s.matches.len()), Some(3));
+        // Shown positions: the tab is 3 cells wide after "a".
+        assert_eq!(p.search.as_ref().map(|s| s.matches[0]), Some((0, 4, 7)));
+        p.toggle_search_field();
+        p.search_type(|r| r.push_str("baz"));
+        p.replace_current();
+        let text = |p: &DocPane| p.editor.as_ref().map(Buffer::text).unwrap_or_default();
+        assert_eq!(
+            text(&p),
+            "a	baz
+Foo bar foo
+"
+        );
+        assert_eq!(p.search.as_ref().map(|s| s.matches.len()), Some(2));
+        assert_eq!(p.replace_all(), 2);
+        assert_eq!(
+            text(&p),
+            "a	baz
+baz bar baz
+"
+        );
+        p.edit(EditCmd::Undo);
+        assert_eq!(
+            text(&p),
+            "a	baz
+Foo bar foo
+"
+        );
     }
 
     #[test]

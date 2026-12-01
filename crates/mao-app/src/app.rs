@@ -880,17 +880,26 @@ impl Win {
         let image = doc.image().is_some();
         let key = event.key_without_modifiers();
 
-        // Typing into the search box.
-        if doc.search.is_some() {
+        // Typing into the search box (and the replace field).
+        if let Some(in_replace) = doc.search.as_ref().map(|s| s.in_replace) {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => doc.close_search(),
+                Key::Named(NamedKey::Tab) => doc.toggle_search_field(),
+                Key::Named(NamedKey::Enter) if in_replace && mods.ctrl => {
+                    doc.replace_all();
+                    self.update_title();
+                }
+                Key::Named(NamedKey::Enter) if in_replace => {
+                    doc.replace_current();
+                    self.update_title();
+                }
                 Key::Named(NamedKey::Enter) => doc.search_step(!mods.shift),
-                Key::Named(NamedKey::Backspace) => doc.search_edit(|q| {
+                Key::Named(NamedKey::Backspace) => doc.search_type(|q| {
                     q.pop();
                 }),
                 _ => match event.text.as_deref() {
-                    Some(t) if !mods.ctrl && !t.chars().any(char::is_control) => {
-                        doc.search_edit(|q| q.push_str(t));
+                    Some(t) if mods.ctrl == mods.alt && !t.chars().any(char::is_control) => {
+                        doc.search_type(|q| q.push_str(t));
                     }
                     _ => return self.doc_shortcut(config, event, id),
                 },
@@ -1106,6 +1115,7 @@ impl Win {
             mods.alt,
         ) {
             (Key::Character(c), true, false, false) if c == "f" => Action::FindInDocument,
+            (Key::Character(c), true, false, false) if c == "h" => Action::ReplaceInDocument,
             (Key::Character(c), false, false, true) if c == "z" => Action::ToggleWordWrap,
             (Key::Named(NamedKey::F5), false, false, false) => Action::ReloadDocument,
             (Key::Named(NamedKey::F3), false, shift, false) => {
@@ -1377,6 +1387,7 @@ impl Win {
             Action::ToggleMarkdownSource
             | Action::ToggleWordWrap
             | Action::FindInDocument
+            | Action::ReplaceInDocument
             | Action::ReloadDocument
             | Action::OpenDocumentExternally => self.doc_action(action),
             Action::CopyOrInterrupt => {
@@ -1512,6 +1523,7 @@ impl Win {
             Action::ToggleMarkdownSource => doc.toggle_source(),
             Action::ToggleWordWrap => doc.toggle_wrap(),
             Action::FindInDocument => doc.start_search(),
+            Action::ReplaceInDocument => doc.start_replace(),
             Action::ReloadDocument => {
                 // Unsaved edits are only thrown away to resolve a conflict.
                 if doc.conflict {

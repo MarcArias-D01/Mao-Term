@@ -26,7 +26,7 @@
 | [mascot](specs/mascot.md) | Pre-M7 | Done (v1) |
 | [packaging](specs/packaging.md) | M7 | In progress |
 | [ssh-manager](specs/ssh-manager.md) | Pre-M7 | In progress |
-| [document-editing](specs/document-editing.md) | M5 (follow-up) | In progress |
+| [document-editing](specs/document-editing.md) | M5 (follow-up) | Done (v1) |
 | [remote-sessions](specs/remote-sessions.md) | Post-M7 | Approved |
 
 ## Decisions

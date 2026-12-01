@@ -1460,9 +1460,21 @@ fn draw_docs(ui: &mut UiFrame, s: &DrawState<'_>) {
             ui.rect(r.x, r.y, r.w, r.h, c.bg);
             ui.rect(r.x, r.bottom() - m.px(2.0), r.w, m.px(2.0), c.accent);
             let status = doc.search_status().unwrap_or_default();
+            // The field that has the keys ends with a caret mark.
+            let mark = |on: bool| if on { "▏" } else { "" };
+            let label = match &search.replace {
+                Some(with) => format!(
+                    "Find: {}{}   →   Replace: {}{}",
+                    search.query,
+                    mark(!search.in_replace),
+                    with,
+                    mark(search.in_replace)
+                ),
+                None => format!("Find: {}", search.query),
+            };
             ui.texts.push(text(
                 key(1),
-                format!("Find: {}", search.query),
+                label,
                 r.inset(m.px(6.0)),
                 size,
                 c.fg,

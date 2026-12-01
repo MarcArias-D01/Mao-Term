@@ -103,7 +103,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ `mao open <file>` in pwsh/bash/zsh/fish via OSC 7770 (ConPTY passes it through); opens from the file tree (click = preview).
 - ✅ Idle CPU 0% with documents open; grammars (~50 MB) freed when the last document closes.
 - ✅ Editing text documents after a click ([document-editing](specs/document-editing.md)): undo/redo, indent, line moves, atomic save keeping encoding/line endings/permissions, conflict warning, close/quit guards; ~0.1 ms per keystroke in a 9 MB file.
-- ⬜ Find & replace (`Ctrl+H`).
+- ✅ Find & replace (`Ctrl+H`).
 - ⬜ Palette `Open File…` / quick open, Ctrl+click on paths in terminal output.
 - ⬜ Huge files (> 64 MB) by chunks/mmap; lazy highlighting of the visible part only.
 - ⬜ Inline images in Markdown, clickable links, JSON folding, animated GIFs.

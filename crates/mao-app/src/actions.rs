@@ -42,6 +42,8 @@ pub enum Action {
     ToggleMarkdownSource,
     ToggleWordWrap,
     FindInDocument,
+    /// Find & replace in an editable document.
+    ReplaceInDocument,
     ReloadDocument,
     OpenDocumentExternally,
     SummonMascot,
@@ -96,6 +98,7 @@ impl Action {
             Self::ToggleMarkdownSource => "Toggle Markdown Source",
             Self::ToggleWordWrap => "Toggle Word Wrap",
             Self::FindInDocument => "Find in Document",
+            Self::ReplaceInDocument => "Replace in Document",
             Self::ReloadDocument => "Reload Document",
             Self::OpenDocumentExternally => "Open Document in Default App",
             Self::SummonMascot => "Summon Maō",
@@ -137,6 +140,7 @@ impl Action {
             Self::OpenSettings => "Ctrl+,",
             Self::ToggleWordWrap => "Alt+Z",
             Self::FindInDocument => "Ctrl+F",
+            Self::ReplaceInDocument => "Ctrl+H",
             Self::ReloadDocument => "F5",
             Self::CloseTab
             | Self::Quit
@@ -193,6 +197,7 @@ pub const PALETTE: &[Action] = &[
     Action::ToggleMarkdownSource,
     Action::ToggleWordWrap,
     Action::FindInDocument,
+    Action::ReplaceInDocument,
     Action::ReloadDocument,
     Action::OpenDocumentExternally,
     Action::SummonMascot,
