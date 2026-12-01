@@ -56,7 +56,16 @@ jobs:
         env:
           # linuxdeploy is itself an AppImage; runners have no FUSE.
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: cargo packager --release --formats ${{ matrix.formats }}
+        # cargo-packager downloads its tools (NSIS, linuxdeploy) from GitHub
+        # release assets, which sometimes fail for a moment (e.g. status 618).
+        shell: bash
+        run: |
+          for try in 1 2 3; do
+            cargo packager --release --formats ${{ matrix.formats }} && exit 0
+            echo "::warning::packaging failed (try $try of 3), retrying in 30 s"
+            sleep 30
+          done
+          exit 1
       - name: runtime libraries
         if: runner.os == 'Linux'
         run: ldd target/release/mao-term

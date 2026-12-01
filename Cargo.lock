@@ -1330,14 +1330,14 @@ checksum = "7f66e8d5d03f609abc3a39e6f08e4164ebf1447a732906d39eb9b99b7919ef39"
 
 [[package]]
 name = "mao-agents"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "mao-sysmon",
 ]
 
 [[package]]
 name = "mao-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1363,7 +1363,7 @@ dependencies = [
 
 [[package]]
 name = "mao-complete"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "toml",
@@ -1372,7 +1372,7 @@ dependencies = [
 
 [[package]]
 name = "mao-config"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "directories",
  "serde",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "mao-docs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "image",
  "notify",
@@ -1398,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "mao-fs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ignore",
  "notify",
@@ -1408,11 +1408,11 @@ dependencies = [
 
 [[package]]
 name = "mao-input"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "mao-remote"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "mao-sysmon",
  "tracing",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "mao-render"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytemuck",
  "glyphon",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "mao-ssh"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "directories",
  "notify",
@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "mao-sysmon"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sysinfo",
  "tracing",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "mao-terminal"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "alacritty_terminal",
  "polling",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "mao-ui"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "matchers"
