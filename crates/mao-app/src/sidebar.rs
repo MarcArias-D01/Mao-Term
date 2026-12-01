@@ -18,6 +18,7 @@ pub enum Panel {
     Files,
     Agents,
     Monitor,
+    Ssh,
 }
 
 /// What a click on a tree row asks for.
@@ -38,6 +39,7 @@ pub struct Sidebar {
     pub files: Files,
     pub agents: AgentsView,
     pub monitor: MonitorView,
+    pub ssh: SshView,
 }
 
 impl Default for Sidebar {
@@ -49,6 +51,7 @@ impl Default for Sidebar {
             files: Files::default(),
             agents: AgentsView::default(),
             monitor: MonitorView::default(),
+            ssh: SshView::default(),
         }
     }
 }
@@ -59,12 +62,92 @@ impl Sidebar {
         self.visible && self.panel == Panel::Files
     }
 
+    /// Keys go back to the terminal: no panel keeps keyboard focus.
+    pub fn blur(&mut self) {
+        self.files.focused = false;
+        self.ssh.focused = false;
+    }
+
     /// What the system sampler must collect for the panel on screen.
     pub fn interest(&self) -> mao_sysmon::Interest {
         mao_sysmon::Interest {
             metrics: self.visible && self.panel == Panel::Monitor,
             processes: self.visible && matches!(self.panel, Panel::Agents | Panel::Monitor),
         }
+    }
+}
+
+/// The SSH panel: hosts from `~/.ssh`, filtered by typing.
+/// See `docs/specs/ssh-manager.md`.
+#[derive(Debug, Default)]
+pub struct SshView {
+    pub hosts: Vec<mao_ssh::Host>,
+    /// At least one load finished.
+    pub loaded: bool,
+    /// Type-ahead filter (alias or `user@hostname`, case-insensitive).
+    pub filter: String,
+    /// Selected row among the shown hosts.
+    pub selected: usize,
+    pub scroll: usize,
+    /// Keys go to the panel (filter, arrows, Enter).
+    pub focused: bool,
+}
+
+impl SshView {
+    pub fn set(&mut self, hosts: Vec<mao_ssh::Host>) {
+        // Keep the same host selected across reloads.
+        let current = self.selected_host().map(|h| h.alias.clone());
+        self.hosts = hosts;
+        self.loaded = true;
+        let shown = self.shown();
+        self.selected = current
+            .and_then(|a| shown.iter().position(|h| h.alias == a))
+            .unwrap_or(0);
+    }
+
+    /// Hosts matching the filter, in list order.
+    pub fn shown(&self) -> Vec<&mao_ssh::Host> {
+        let f = self.filter.to_lowercase();
+        self.hosts
+            .iter()
+            .filter(|h| {
+                f.is_empty()
+                    || h.alias.to_lowercase().contains(&f)
+                    || h.target().to_lowercase().contains(&f)
+            })
+            .collect()
+    }
+
+    pub fn selected_host(&self) -> Option<&mao_ssh::Host> {
+        self.shown().get(self.selected).copied()
+    }
+
+    pub fn host_at_row(&self, row: usize) -> Option<&mao_ssh::Host> {
+        self.shown().get(row).copied()
+    }
+
+    pub fn set_filter(&mut self, filter: String) {
+        self.filter = filter;
+        self.selected = 0;
+        self.scroll = 0;
+    }
+
+    pub fn move_selection(&mut self, delta: isize, visible: usize) {
+        let n = self.shown().len();
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if visible > 0 && self.selected >= self.scroll + visible {
+            self.scroll = self.selected + 1 - visible;
+        }
+    }
+
+    pub fn scroll_by(&mut self, rows: isize, visible: usize) {
+        let max = self.shown().len().saturating_sub(visible);
+        self.scroll = (self.scroll as isize + rows).clamp(0, max as isize) as usize;
     }
 }
 
@@ -398,5 +481,41 @@ impl Files {
         let total = self.tree.rows().len();
         let max = total.saturating_sub(visible_rows);
         self.scroll = (self.scroll as isize + rows).clamp(0, max as isize) as usize;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(alias: &str, hostname: &str) -> mao_ssh::Host {
+        mao_ssh::Host {
+            alias: alias.into(),
+            hostname: Some(hostname.into()),
+            user: None,
+            port: None,
+            origin: mao_ssh::Origin::KnownHost,
+        }
+    }
+
+    #[test]
+    fn ssh_filter_selection_and_reload() {
+        let mut v = SshView::default();
+        v.set(vec![
+            host("web1", "10.0.0.5"),
+            host("web2", "10.0.0.6"),
+            host("db", "db.lan"),
+        ]);
+        v.move_selection(1, 10);
+        assert_eq!(v.selected_host().map(|h| h.alias.as_str()), Some("web2"));
+        // A reload keeps the same host selected even if it moved.
+        v.set(vec![host("db", "db.lan"), host("web2", "10.0.0.6")]);
+        assert_eq!(v.selected_host().map(|h| h.alias.as_str()), Some("web2"));
+        // The filter matches the target too, and resets the selection.
+        v.set_filter("DB.L".into());
+        assert_eq!(v.shown().len(), 1);
+        assert_eq!(v.selected_host().map(|h| h.alias.as_str()), Some("db"));
+        v.move_selection(5, 10);
+        assert_eq!(v.selected, 0);
     }
 }

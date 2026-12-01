@@ -1,11 +1,12 @@
-//! Sidebar panels fed by the system sampler: the agents list and the system
-//! monitor. See `docs/specs/agents-panel.md` and `docs/specs/system-monitor.md`.
+//! Sidebar panels other than the file tree: the agents list and the system
+//! monitor (fed by the system sampler), and the SSH hosts.
+//! See `docs/specs/agents-panel.md`, `system-monitor.md` and `ssh-manager.md`.
 
 use mao_render::{Align, Rgb8, UiFrame};
 use mao_sysmon::{HISTORY, human_bytes, human_duration};
 use mao_ui::Rect;
 
-use crate::chrome::{DrawState, Hit, KEY_AGENTS, KEY_MONITOR, mix, text};
+use crate::chrome::{DrawState, Hit, KEY_AGENTS, KEY_MONITOR, KEY_SSH, mix, text};
 use crate::sidebar::{AgentRow, SortBy};
 
 /// Clickable things of the panels, recorded while drawing (hit-testing uses
@@ -17,6 +18,8 @@ pub struct PanelHits {
     pub processes: Vec<(Rect, u32)>,
     /// Height of the monitor's content (for scrolling).
     pub content_h: f32,
+    /// The SSH panel's *Edit SSH config* button.
+    pub ssh_edit: Rect,
 }
 
 impl PanelHits {
@@ -45,6 +48,184 @@ pub fn agents_summary(s: &DrawState<'_>) -> String {
         1 => "1 agent running".into(),
         n => format!("{n} agents running"),
     }
+}
+
+/// Second header line of the SSH panel.
+pub fn ssh_summary(s: &DrawState<'_>) -> String {
+    let view = &s.sidebar.ssh;
+    if !view.loaded {
+        return "Reading ~/.ssh…".into();
+    }
+    let total = view.hosts.len();
+    if !view.filter.is_empty() {
+        return format!("“{}” · {} of {total}", view.filter, view.shown().len());
+    }
+    match total {
+        1 => "1 host".into(),
+        n => format!("{n} hosts"),
+    }
+}
+
+/// Aliases with an `ssh` running in some pane (from the submitted command line).
+fn connected_hosts(s: &DrawState<'_>) -> Vec<String> {
+    s.workspace
+        .panes
+        .values()
+        .filter_map(|p| p.running.as_deref().and_then(mao_ssh::host_of_command))
+        .collect()
+}
+
+/// Wraps `text` into lines of at most `max_chars` characters.
+fn wrap(text: &str, max_chars: usize) -> Vec<String> {
+    let mut lines: Vec<String> = vec![String::new()];
+    for word in text.split(' ') {
+        let last = lines.last().map_or(0, |l| l.chars().count());
+        if last > 0 && last + word.chars().count() + 1 > max_chars {
+            lines.push(String::new());
+        }
+        if let Some(line) = lines.last_mut() {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    lines
+}
+
+pub fn draw_ssh(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
+    let (l, m, c) = (s.layout, s.metrics, s.colors);
+    let view = &s.sidebar.ssh;
+    let area = l.sidebar_rows;
+    let pad = m.px(14.0);
+    let mut hits = PanelHits::default();
+
+    // *Edit config* button, right-aligned on the summary line.
+    let label = "Edit config";
+    let bw = (label.chars().count() as f32 * m.ui_text * 0.58 + m.px(16.0)).round();
+    let bh = m.px(20.0);
+    let button = Rect::new(
+        r.right() - pad - bw,
+        r.y + m.tab_bar + ((m.px(26.0) - bh) / 2.0).round(),
+        bw,
+        bh,
+    );
+    let hovered = *s.hover == Hit::SshEditConfig;
+    ui.rounded_rect(
+        button.x,
+        button.y,
+        button.w,
+        button.h,
+        mix(c.chrome, c.fg, if hovered { 0.16 } else { 0.07 }),
+        m.px(5.0),
+    );
+    ui.texts.push(text(
+        KEY_SSH | 0xFFFF_FF00,
+        label,
+        button,
+        m.ui_text * 0.85,
+        if hovered { c.fg } else { c.dim },
+        Align::Center,
+    ));
+    hits.ssh_edit = button;
+
+    let shown = view.shown();
+    if view.loaded && shown.is_empty() {
+        let hint = if view.hosts.is_empty() {
+            "No SSH hosts yet. Add a Host block to ~/.ssh/config (Edit config): Host web1 · HostName 10.0.0.5 · User root. Hosts you already connected to (known_hosts) show up here too."
+        } else {
+            "No host matches the filter (Esc clears it)."
+        };
+        let max_chars = ((area.w - 2.0 * pad) / (m.ui_text * 0.5)).max(10.0) as usize;
+        for (i, line) in wrap(hint, max_chars).into_iter().enumerate() {
+            ui.texts.push(text(
+                KEY_SSH | 0xFFFF_0000 | i as u64,
+                line,
+                Rect::new(
+                    area.x + pad,
+                    area.y + m.px(4.0) + i as f32 * m.px(20.0),
+                    area.w - 2.0 * pad,
+                    m.px(20.0),
+                ),
+                m.ui_text * 0.9,
+                c.dim,
+                Align::Left,
+            ));
+        }
+        return hits;
+    }
+
+    let connected = connected_hosts(s);
+    let visible = l.visible_rows(m);
+    for (slot, host) in shown.iter().enumerate().skip(view.scroll).take(visible) {
+        let y = area.y + (slot - view.scroll) as f32 * m.row;
+        let rr = Rect::new(area.x, y, area.w - m.gap, m.row);
+        let k = KEY_SSH | ((slot - view.scroll) as u64) << 4;
+        let selected = slot == view.selected && view.focused;
+        let hovered = *s.hover == Hit::SidebarRow(slot);
+        if selected || hovered {
+            ui.rect(
+                rr.x,
+                rr.y,
+                rr.w,
+                rr.h,
+                if selected { c.selection } else { c.hover },
+            );
+        }
+        let known = host.origin == mao_ssh::Origin::KnownHost;
+        if connected
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&host.alias))
+        {
+            ui.texts.push(text(
+                k,
+                "●",
+                Rect::new(rr.x + m.px(4.0), rr.y, m.px(10.0), rr.h),
+                m.ui_text * 0.7,
+                c.branch,
+                Align::Center,
+            ));
+        }
+        let x = rr.x + pad;
+        let alias_w = (host.alias.chars().count() as f32 * m.ui_text * 0.62 + m.px(10.0))
+            .min((rr.w - 2.0 * pad) * 0.6);
+        let mut t = text(
+            k | 1,
+            host.alias.clone(),
+            Rect::new(x, rr.y, alias_w, rr.h),
+            m.ui_text,
+            if known { c.dim } else { c.fg },
+            Align::Left,
+        );
+        t.bold = !known;
+        ui.texts.push(t);
+        let detail = if known {
+            match host.port {
+                Some(p) => format!("known host · :{p}"),
+                None => "known host".to_owned(),
+            }
+        } else {
+            host.target()
+        };
+        ui.texts.push(text(
+            k | 2,
+            detail,
+            Rect::new(
+                x + alias_w,
+                rr.y,
+                (rr.w - 2.0 * pad - alias_w).max(0.0),
+                rr.h,
+            ),
+            m.ui_text * 0.85,
+            if known {
+                mix(c.dim, c.chrome, 0.35)
+            } else {
+                c.dim
+            },
+            Align::Left,
+        ));
+    }
+    hits
 }
 
 pub fn draw_agents(ui: &mut UiFrame, s: &DrawState<'_>) {

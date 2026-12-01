@@ -45,6 +45,10 @@ pub enum Action {
     ReloadDocument,
     OpenDocumentExternally,
     SummonMascot,
+    /// Fuzzy picker of SSH hosts.
+    ConnectSshHost,
+    /// Open `~/.ssh/config` (created if missing) in a document pane.
+    EditSshConfig,
     Quit,
 }
 
@@ -80,6 +84,9 @@ impl Action {
             Self::ShowPanel(Panel::Files) => "Show File Explorer",
             Self::ShowPanel(Panel::Agents) => "Show Agents",
             Self::ShowPanel(Panel::Monitor) => "Show System Monitor",
+            Self::ShowPanel(Panel::Ssh) => "Show SSH Hosts",
+            Self::ConnectSshHost => "Connect to SSH Host…",
+            Self::EditSshConfig => "Edit SSH Config",
             Self::ToggleIgnoredFiles => "Toggle Ignored Files in Explorer",
             Self::CollapseFolders => "Collapse Folders in Explorer",
             Self::OpenSettings => "Open Settings",
@@ -126,6 +133,7 @@ impl Action {
             Self::ShowPanel(Panel::Files) => "Ctrl+Shift+1",
             Self::ShowPanel(Panel::Agents) => "Ctrl+Shift+2",
             Self::ShowPanel(Panel::Monitor) => "Ctrl+Shift+3",
+            Self::ShowPanel(Panel::Ssh) => "Ctrl+Shift+4",
             Self::OpenSettings => "Ctrl+,",
             Self::ToggleWordWrap => "Alt+Z",
             Self::FindInDocument => "Ctrl+F",
@@ -139,7 +147,9 @@ impl Action {
             | Self::SelectTheme
             | Self::OpenSettingsFile
             | Self::OpenThemesFolder
-            | Self::SummonMascot => "",
+            | Self::SummonMascot
+            | Self::ConnectSshHost
+            | Self::EditSshConfig => "",
         }
     }
 }
@@ -173,6 +183,9 @@ pub const PALETTE: &[Action] = &[
     Action::CollapseFolders,
     Action::ShowPanel(Panel::Agents),
     Action::ShowPanel(Panel::Monitor),
+    Action::ShowPanel(Panel::Ssh),
+    Action::ConnectSshHost,
+    Action::EditSshConfig,
     Action::SelectTheme,
     Action::OpenThemesFolder,
     Action::OpenSettings,

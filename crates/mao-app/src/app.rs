@@ -148,9 +148,7 @@ struct Win {
     /// System sampler; created when a panel first needs it.
     sampler: Option<mao_sysmon::Sampler>,
     /// Keeps the SSH hosts fresh (`~/.ssh` watcher); `None` without a home dir.
-    _ssh: Option<mao_ssh::HostService>,
-    /// Latest SSH hosts (SSH panel, palette, completion).
-    ssh_hosts: Vec<mao_ssh::Host>,
+    ssh: Option<mao_ssh::HostService>,
     detectors: Arc<Vec<mao_agents::Detector>>,
     /// Clickable geometry of the sidebar panels (last frame).
     panel_hits: crate::panels::PanelHits,
@@ -161,8 +159,6 @@ struct Win {
     mascot_due: Option<Instant>,
     mascot_enabled: bool,
     mascot_min: std::time::Duration,
-    /// Testing aid (`MAO_DEBUG_SUBMIT`): a line the editor submits at the first prompt.
-    debug_submit: Option<String>,
 }
 
 pub struct App {
@@ -340,13 +336,12 @@ impl App {
             title_click: None,
             theme_request: None,
             sampler: None,
-            _ssh: mao_ssh::ssh_dir().map(|dir| {
+            ssh: mao_ssh::ssh_dir().map(|dir| {
                 let proxy = self.proxy.clone();
                 mao_ssh::HostService::start(dir, move |hosts| {
                     let _ = proxy.send_event(UserEvent::Ssh(hosts));
                 })
             }),
-            ssh_hosts: Vec::new(),
             detectors: Arc::new(detectors(&self.config)),
             panel_hits: crate::panels::PanelHits::default(),
             mascot: crate::mascot::Mascot::default(),
@@ -354,7 +349,6 @@ impl App {
             mascot_due: None,
             mascot_enabled: self.config.mascot.enabled,
             mascot_min: std::time::Duration::from_secs_f32(self.config.mascot.min_seconds.max(0.0)),
-            debug_submit: std::env::var("MAO_DEBUG_SUBMIT").ok(),
         };
         win.new_tab(&self.config)?;
         tracing::debug!(ms = t.elapsed().as_millis(), "startup: shell spawned");
@@ -442,7 +436,7 @@ impl Win {
         self.sidebar.visible = visible;
         self.sidebar.panel = panel;
         if !visible {
-            self.sidebar.files.focused = false;
+            self.sidebar.blur();
         }
         self.relayout(config.terminal.padding);
     }
@@ -475,7 +469,7 @@ impl Win {
         } else {
             pane.terminal.paste(&format!("{text} "));
         }
-        self.sidebar.files.focused = false;
+        self.sidebar.blur();
         self.window.request_redraw();
     }
 
@@ -552,8 +546,101 @@ impl Win {
             | FileAction::CopyPid
             | FileAction::KillProcess
             | FileAction::ConfirmKill
-            | FileAction::Cancel => {}
+            | FileAction::Cancel
+            | FileAction::Connect
+            | FileAction::ConnectSplit
+            | FileAction::CopySshCommand
+            | FileAction::EditSshConfig => {}
         }
+    }
+
+    /// Opens a tab (or a split right) that runs `ssh <alias>`: through the
+    /// input editor at the first prompt when it can (history, Maō, timing),
+    /// else typed straight into the shell.
+    fn connect_ssh(&mut self, config: &Config, alias: &str, split: bool) {
+        let opened = if split {
+            self.split(config, SplitDir::Right)
+        } else {
+            self.new_tab(config)
+        };
+        if let Err(e) = opened {
+            tracing::error!("cannot open a pane for ssh {alias}: {e:#}");
+            return;
+        }
+        let command = format!("ssh {alias}");
+        let via_editor = config.shell.integration && self.editor_enabled;
+        if let Some(pane) = self.ws.focused_pane_mut() {
+            if via_editor {
+                pane.pending_submit = Some(command);
+            } else {
+                pane.terminal.write(format!("{command}\r").into_bytes());
+            }
+        }
+        self.sidebar.blur();
+        self.window.request_redraw();
+    }
+
+    /// Opens `~/.ssh/config` in a document pane, creating it (and `~/.ssh`)
+    /// when missing.
+    fn edit_ssh_config(&mut self, config: &Config) {
+        let Some(dir) = mao_ssh::ssh_dir() else {
+            tracing::warn!("no home folder: cannot find ~/.ssh");
+            return;
+        };
+        match mao_ssh::ensure_config(&dir) {
+            Ok(path) => {
+                // `~/.ssh` may be new: start watching it.
+                if let Some(service) = self.ssh.as_mut() {
+                    service.reload();
+                }
+                self.open_document(config, &path, true);
+            }
+            Err(e) => tracing::error!("cannot create {}: {e}", dir.join("config").display()),
+        }
+    }
+
+    /// Keys while the SSH panel has focus: type to filter, arrows, Enter to
+    /// connect (Ctrl+Enter: split right), Esc clears the filter, then leaves.
+    /// Returns `false` to fall through.
+    fn on_ssh_key(&mut self, config: &Config, event: &KeyEvent) -> bool {
+        let visible = self.layout.visible_rows(&self.metrics);
+        let ssh = &mut self.sidebar.ssh;
+        match &event.logical_key {
+            Key::Named(NamedKey::ArrowDown) => ssh.move_selection(1, visible),
+            Key::Named(NamedKey::ArrowUp) => ssh.move_selection(-1, visible),
+            Key::Named(NamedKey::PageDown) => ssh.move_selection(visible as isize, visible),
+            Key::Named(NamedKey::PageUp) => ssh.move_selection(-(visible as isize), visible),
+            Key::Named(NamedKey::Escape) => {
+                if ssh.filter.is_empty() {
+                    ssh.focused = false;
+                } else {
+                    ssh.set_filter(String::new());
+                }
+            }
+            Key::Named(NamedKey::Backspace) => {
+                let mut f = ssh.filter.clone();
+                f.pop();
+                ssh.set_filter(f);
+            }
+            Key::Named(NamedKey::Enter) => {
+                if let Some(alias) = ssh.selected_host().map(|h| h.alias.clone()) {
+                    let split = self.modifiers.control_key();
+                    self.connect_ssh(config, &alias, split);
+                }
+            }
+            _ => {
+                let mods = input::modifiers(self.modifiers);
+                match event.text.as_deref() {
+                    Some(t) if !mods.ctrl && !mods.alt && !t.chars().any(char::is_control) => {
+                        let f = format!("{}{t}", ssh.filter);
+                        ssh.set_filter(f);
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        self.window.request_redraw();
+        true
     }
 
     /// Keys while the file tree has focus. Returns `false` to fall through.
@@ -727,7 +814,7 @@ impl Win {
         };
         if focus {
             self.ws.focus(id);
-            self.sidebar.files.focused = false;
+            self.sidebar.blur();
         }
         self.relayout(config.terminal.padding);
         self.update_title();
@@ -1123,11 +1210,17 @@ impl Win {
             Action::ShowPanel(panel) => {
                 // Shown and focused → hide; otherwise show it and focus the tree.
                 let showing = self.sidebar.visible && self.sidebar.panel == panel;
-                if showing && (panel != Panel::Files || self.sidebar.files.focused) {
+                let focused = match panel {
+                    Panel::Files => self.sidebar.files.focused,
+                    Panel::Ssh => self.sidebar.ssh.focused,
+                    Panel::Agents | Panel::Monitor => true,
+                };
+                if showing && focused {
                     self.set_sidebar(config, false, panel);
                 } else {
                     self.set_sidebar(config, true, panel);
                     self.sidebar.files.focused = panel == Panel::Files;
+                    self.sidebar.ssh.focused = panel == Panel::Ssh;
                 }
             }
             Action::ToggleIgnoredFiles => {
@@ -1151,6 +1244,18 @@ impl Win {
                 }
                 Err(e) => tracing::error!("cannot create the config file: {e}"),
             },
+            Action::ConnectSshHost => {
+                let hosts = self
+                    .sidebar
+                    .ssh
+                    .hosts
+                    .iter()
+                    .map(|h| (h.alias.clone(), h.target()))
+                    .collect();
+                self.palette = Some(Palette::hosts(hosts));
+                self.window.request_redraw();
+            }
+            Action::EditSshConfig => self.edit_ssh_config(config),
             Action::SummonMascot => {
                 if let Some(tab) = self.ws.active_tab() {
                     let seed = std::time::SystemTime::now()
@@ -1230,6 +1335,14 @@ impl Win {
             && self.sidebar.files.focused
             && input::action_for(event, input::modifiers(self.modifiers)).is_none()
             && self.on_tree_key(config, event)
+        {
+            return Flow::Continue;
+        }
+        if self.sidebar.visible
+            && self.sidebar.panel == Panel::Ssh
+            && self.sidebar.ssh.focused
+            && input::action_for(event, input::modifiers(self.modifiers)).is_none()
+            && self.on_ssh_key(config, event)
         {
             return Flow::Continue;
         }
@@ -1411,9 +1524,15 @@ impl Win {
                 if let Some(font) = item.and_then(|i| palette.font(i)) {
                     self.settings_change = Some(crate::settings::Change::SetFont(font.to_owned()));
                 }
+                let host = item.and_then(|i| palette.host(i)).map(str::to_owned);
                 let action = palette.selected_action();
                 self.palette = None;
                 self.window.request_redraw();
+                if let Some(alias) = host {
+                    let split = self.modifiers.control_key();
+                    self.connect_ssh(config, &alias, split);
+                    return Flow::Continue;
+                }
                 if let Some(name) = theme {
                     self.theme_request = Some((name, true));
                 } else if let Some(action) = action {
@@ -1633,6 +1752,31 @@ impl Win {
         Some(Rect::new(r.x, r.y, r.w, (bottom - r.y).max(0.0)))
     }
 
+    /// Called before the event loop sleeps: submits queued lines whose prompt
+    /// has settled, and returns when to check again (`None` = no timer).
+    fn pending_tick(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let due: Vec<PaneId> = self
+            .ws
+            .panes
+            .values()
+            .filter(|p| p.submit_due().is_some_and(|t| t <= now))
+            .map(|p| p.id)
+            .collect();
+        for id in due {
+            if let Some(line) = self
+                .ws
+                .panes
+                .get_mut(&id)
+                .and_then(|p| p.pending_submit.take())
+            {
+                self.submit(id, &line);
+                self.window.request_redraw();
+            }
+        }
+        self.ws.panes.values().filter_map(Pane::submit_due).min()
+    }
+
     /// Called before the event loop sleeps: redraws Maō when his frame is due,
     /// and returns when to wake up for the next one (`None` = no timer).
     fn mascot_tick(&mut self) -> Option<Instant> {
@@ -1701,7 +1845,7 @@ impl Win {
         if let Some(t) = self.ws.tab_of(id) {
             self.activate_tab(t);
             self.ws.focus(id);
-            self.sidebar.files.focused = false;
+            self.sidebar.blur();
             self.update_title();
             self.window.request_redraw();
         }
@@ -1743,7 +1887,8 @@ impl Win {
             | Hit::SettingsSegment(..)
             | Hit::SettingsControl(_)
             | Hit::SidebarRow(_)
-            | Hit::Mascot => CursorIcon::Pointer,
+            | Hit::Mascot
+            | Hit::SshEditConfig => CursorIcon::Pointer,
             Hit::Settings | Hit::SettingsRow(_) => CursorIcon::Default,
             Hit::None | Hit::Palette | Hit::Sidebar | Hit::Context => CursorIcon::Default,
         };
@@ -1952,6 +2097,18 @@ impl Win {
                         }
                     }
                     FileAction::Cancel => {}
+                    FileAction::Connect | FileAction::ConnectSplit => {
+                        if let Some(alias) = &menu.ssh {
+                            self.connect_ssh(config, alias, action == FileAction::ConnectSplit);
+                        }
+                    }
+                    FileAction::CopySshCommand => {
+                        if let (Some(alias), Some(clipboard)) = (&menu.ssh, self.clipboard.as_mut())
+                        {
+                            let _ = clipboard.set_text(format!("ssh {alias}"));
+                        }
+                    }
+                    FileAction::EditSshConfig => self.open_document(config, &menu.target, true),
                     _ => self.file_action(config, action, &menu.target),
                 }
             }
@@ -1971,8 +2128,18 @@ impl Win {
                         .zip(item)
                         .and_then(|(p, i)| p.theme(i))
                         .map(|t| t.name.clone());
+                    let host = self
+                        .palette
+                        .as_ref()
+                        .zip(item)
+                        .and_then(|(p, i)| p.host(i))
+                        .map(str::to_owned);
                     self.palette = None;
                     self.window.request_redraw();
+                    if let Some(alias) = host {
+                        self.connect_ssh(config, &alias, false);
+                        return Flow::Continue;
+                    }
                     match (theme, item) {
                         (Some(name), _) => self.theme_request = Some((name, true)),
                         (None, Some(crate::palette::Item::Action(action))) => {
@@ -2067,7 +2234,7 @@ impl Win {
                 self.doc_action(action);
             }
             (Hit::Pane(id), _) if self.ws.docs.contains_key(&id) => {
-                self.sidebar.files.focused = false;
+                self.sidebar.blur();
                 if self.ws.focused_id() != Some(id) {
                     self.ws.focus(id);
                     self.update_title();
@@ -2084,6 +2251,24 @@ impl Win {
                     }
                 }
                 self.window.request_redraw();
+            }
+            (Hit::SidebarRow(i), MouseButton::Left | MouseButton::Right)
+                if self.sidebar.panel == Panel::Ssh =>
+            {
+                if let Some(host) = self.sidebar.ssh.host_at_row(i).cloned() {
+                    self.sidebar.ssh.selected = i;
+                    self.sidebar.ssh.focused = true;
+                    if button == MouseButton::Right {
+                        self.context = Some(ContextMenu::ssh(
+                            self.cursor.x as f32,
+                            self.cursor.y as f32,
+                            &host,
+                        ));
+                    } else {
+                        self.connect_ssh(config, &host.alias, false);
+                    }
+                    self.window.request_redraw();
+                }
             }
             (Hit::SidebarRow(i), MouseButton::Left | MouseButton::Right)
                 if self.sidebar.panel == Panel::Agents =>
@@ -2104,6 +2289,7 @@ impl Win {
                     self.window.request_redraw();
                 }
             }
+            (Hit::SshEditConfig, MouseButton::Left) => self.edit_ssh_config(config),
             (Hit::MonitorSort(sort), MouseButton::Left) => {
                 self.sidebar.monitor.sort = sort;
                 self.window.request_redraw();
@@ -2154,6 +2340,7 @@ impl Win {
             }
             (Hit::Sidebar, _) => {
                 self.sidebar.files.focused = self.sidebar.panel == Panel::Files;
+                self.sidebar.ssh.focused = self.sidebar.panel == Panel::Ssh;
                 self.window.request_redraw();
             }
             (Hit::Pane(id), _)
@@ -2164,7 +2351,7 @@ impl Win {
                     .and_then(|p| p.input_drawn)
                     .is_some_and(|r| r.contains(self.cursor.x as f32, self.cursor.y as f32)) =>
             {
-                self.sidebar.files.focused = false;
+                self.sidebar.blur();
                 if self.ws.focused_id() != Some(id) {
                     self.ws.focus(id);
                     self.update_title();
@@ -2172,7 +2359,7 @@ impl Win {
                 self.window.request_redraw();
             }
             (Hit::Pane(id), _) => {
-                self.sidebar.files.focused = false;
+                self.sidebar.blur();
                 if self.ws.focused_id() != Some(id) {
                     self.ws.focus(id);
                     self.update_title();
@@ -2237,6 +2424,7 @@ impl Win {
             match self.sidebar.panel {
                 Panel::Files => self.sidebar.files.scroll_by(rows, visible),
                 Panel::Agents => self.sidebar.agents.scroll_by(rows, visible),
+                Panel::Ssh => self.sidebar.ssh.scroll_by(rows, visible),
                 Panel::Monitor => {
                     let max = (self.panel_hits.content_h - self.layout.sidebar_rows.h).max(0.0);
                     let m = &mut self.sidebar.monitor;
@@ -2293,6 +2481,9 @@ impl Win {
         };
         match event {
             TerminalEvent::Wakeup => {
+                if pane.pending_submit.is_some() {
+                    pane.last_output = Instant::now();
+                }
                 if visible {
                     self.window.request_redraw();
                 } else if let Some(tab) = tab_index.and_then(|i| self.ws.tabs.get_mut(i))
@@ -2335,8 +2526,13 @@ impl Win {
                 if let Some(pane) = self.ws.panes.get_mut(&pane_id) {
                     pane.on_shell_event(event);
                 }
-                if prompt_ready && let Some(line) = self.debug_submit.take() {
-                    self.submit(pane_id, &line);
+                // A line queued for this pane's first prompt (SSH connect):
+                // submitted once the prompt settles (`pending_tick`).
+                if prompt_ready
+                    && let Some(pane) = self.ws.panes.get_mut(&pane_id)
+                    && pane.pending_submit.is_some()
+                {
+                    pane.prompt_seen.get_or_insert_with(Instant::now);
                 }
                 if let Some((anchor, mood, lines, hold)) = call {
                     self.mascot.show(anchor, mood, lines, hold, Instant::now());
@@ -2704,14 +2900,25 @@ impl ApplicationHandler<UserEvent> for App {
         }
         match self.create_window(event_loop) {
             Ok(mut win) => {
+                // Testing aid: submit this line at the first prompt, as if typed.
+                if let Ok(line) = std::env::var("MAO_DEBUG_SUBMIT")
+                    && let Some(pane) = win.ws.focused_pane_mut()
+                {
+                    pane.pending_submit = Some(line);
+                }
                 // Testing aid: open this file in a document pane at startup.
                 if let Ok(path) = std::env::var("MAO_DEBUG_OPEN") {
                     win.open_document(&self.config, std::path::Path::new(&path), true);
                 }
                 // Testing aid: run actions by palette name at startup, separated by `|`
-                // (e.g. `MAO_DEBUG_ACTIONS="Split Pane Right|New Tab"`).
+                // (e.g. `MAO_DEBUG_ACTIONS="Split Pane Right|New Tab"`); `ssh:<alias>`
+                // connects like a click on that host in the SSH panel.
                 if let Ok(list) = std::env::var("MAO_DEBUG_ACTIONS") {
                     for name in list.split('|').map(str::trim).filter(|n| !n.is_empty()) {
+                        if let Some(alias) = name.strip_prefix("ssh:") {
+                            win.connect_ssh(&self.config, alias, false);
+                            continue;
+                        }
                         match crate::actions::PALETTE
                             .iter()
                             .chain(&[Action::CommandPalette])
@@ -2765,7 +2972,7 @@ impl ApplicationHandler<UserEvent> for App {
                         })
                         .collect(),
                 );
-                w.ssh_hosts = hosts;
+                w.sidebar.ssh.set(hosts);
                 w.window.request_redraw();
             }
             UserEvent::Executables(names) => {
@@ -2776,8 +2983,13 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Render on demand: a timer only while Maō is out (docs/specs/mascot.md).
-        let wake = self.win.as_mut().and_then(Win::mascot_tick);
+        // Render on demand: a timer only while Maō is out (docs/specs/mascot.md)
+        // or a queued line waits for its prompt to settle.
+        let wake = self.win.as_mut().and_then(|w| {
+            let mascot = w.mascot_tick();
+            let pending = w.pending_tick();
+            mascot.into_iter().chain(pending).min()
+        });
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 

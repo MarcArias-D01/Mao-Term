@@ -55,9 +55,12 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
 - Rows: alias (bold) and `user@hostname:port` dimmed; known hosts dimmed further. Hosts with an
   open connection in some tab get a dot (see [remote-sessions](remote-sessions.md)).
 - Click / Enter: **connect** — a new tab whose shell runs `ssh <alias>` through the input editor
-  (it goes to history, Maō sees it, the local shell is back after `exit`). Tab titled with the alias.
-- Right click: *Connect*, *Connect in split right*, *Copy ssh command*, *Edit in config* (opens the
-  file at that host's `Host` line).
+  (it goes to history, Maō sees it, the local shell is back after `exit`). Tab titled `⇄ <alias>`
+  while `ssh` runs. The line is submitted once the new shell's prompt has been quiet for 150 ms
+  (max 2 s): prompt themes redraw right after showing it, and typing into that redraw garbles the
+  echoed line. Without shell integration or with the editor off, it is typed straight into the shell.
+- Right click: *Connect*, *Connect in split right*, *Copy ssh command*, *Edit in SSH config* (opens
+  the file that defines the host; jumping to its `Host` line comes with [document-editing](document-editing.md)).
 - Type-ahead filters the list.
 
 ### Palette
@@ -94,10 +97,10 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
 - [x] Hosts from `~/.ssh/config` and its `Include`s appear with `user@hostname:port`; `Host *` defaults applied; wildcard patterns not listed.
 - [x] Unhashed `known_hosts` entries appear as known hosts; hashed ones are skipped.
 - [x] `ssh we<Tab>` completes `web1`; `ssh root@we<Tab>` → `root@web1`; `scp f web<Tab>` → `web1:`.
-- [ ] Clicking a host opens a tab titled with its alias running `ssh <alias>`; after `exit` the local shell is back.
-- [ ] Saving `~/.ssh/config` (in Mao-Term or elsewhere) updates the panel and completion within 1 s.
-- [ ] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable.
-- [ ] *Connect to SSH Host…* connects; `Ctrl+Shift+4` toggles the panel.
+- [x] Clicking a host opens a tab titled with its alias running `ssh <alias>`; after `exit` the local shell is back.
+- [x] Saving `~/.ssh/config` (in Mao-Term or elsewhere) updates the panel and completion within 1 s.
+- [ ] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable. (Creating + opening: done; editable: [document-editing](document-editing.md).)
+- [x] *Connect to SSH Host…* connects; `Ctrl+Shift+4` toggles the panel.
 - [ ] Works on Windows (OpenSSH client) and Linux; idle CPU 0%.
 
 ## Open questions

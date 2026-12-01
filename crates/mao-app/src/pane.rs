@@ -75,6 +75,12 @@ pub struct Pane {
     pub running: Option<String>,
     /// When the running command started (OSC 133;C), to time it.
     pub command_started: Option<Instant>,
+    /// A line to submit at the first prompt (e.g. `ssh web1` for a new tab),
+    /// and when that prompt appeared (`None` = not yet).
+    pub pending_submit: Option<String>,
+    pub prompt_seen: Option<Instant>,
+    /// Last time the shell wrote anything (for `pending_submit`).
+    pub last_output: Instant,
     /// Git branch of `cwd`, cached: (cwd it was read for, branch).
     git: Option<(PathBuf, Option<String>)>,
     mouse: PaneMouse,
@@ -102,10 +108,25 @@ impl Pane {
             input_drawn: None,
             running: None,
             command_started: None,
+            pending_submit: None,
+            prompt_seen: None,
+            last_output: Instant::now(),
             git: None,
             mouse: PaneMouse::default(),
             buf: Vec::with_capacity(16),
         }
+    }
+
+    /// When a queued line may be submitted: once the shell has been quiet for
+    /// a moment after its first prompt (themes redraw the prompt right after
+    /// showing it; typing into that redraw garbles the echoed line), but never
+    /// later than a cap after the prompt.
+    pub fn submit_due(&self) -> Option<Instant> {
+        const QUIET: std::time::Duration = std::time::Duration::from_millis(150);
+        const CAP: std::time::Duration = std::time::Duration::from_secs(2);
+        self.pending_submit.as_ref()?;
+        let seen = self.prompt_seen?;
+        Some((seen.max(self.last_output) + QUIET).min(seen + CAP))
     }
 
     /// Whether keys go to the prompt editor instead of the shell.
@@ -145,6 +166,15 @@ impl Pane {
 
     /// Display name: the cwd's folder if known, else the program's title.
     pub fn display_name(&self) -> String {
+        // Connected somewhere: name the server, not the local folder.
+        if let Some(host) = self
+            .running
+            .as_deref()
+            .or(self.pending_submit.as_deref())
+            .and_then(mao_ssh::host_of_command)
+        {
+            return format!("⇄ {host}");
+        }
         match self.cwd.as_ref().and_then(|p| p.file_name()) {
             Some(name) => name.to_string_lossy().into_owned(),
             None => match &self.cwd {

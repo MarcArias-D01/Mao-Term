@@ -38,6 +38,7 @@ pub fn action_for(event: &KeyEvent, mods: Modifiers) -> Option<Action> {
                 "1" if ctrl_shift => Action::ShowPanel(Panel::Files),
                 "2" if ctrl_shift => Action::ShowPanel(Panel::Agents),
                 "3" if ctrl_shift => Action::ShowPanel(Panel::Monitor),
+                "4" if ctrl_shift => Action::ShowPanel(Panel::Ssh),
                 "," if ctrl_only => Action::OpenSettings,
                 "c" if ctrl_shift => Action::Copy,
                 "v" if ctrl_shift => Action::Paste,

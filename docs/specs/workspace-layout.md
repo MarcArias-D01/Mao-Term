@@ -38,7 +38,7 @@ Open several terminals (and documents) effortlessly, organize them in tabs and p
 | Maximize pane | `Ctrl+Shift+Enter` |
 | Command palette | `Ctrl+Shift+P` |
 | Toggle sidebar | `Ctrl+Shift+B` |
-| Files / Agents / Monitor panel | `Ctrl+Shift+1` / `2` / `3` |
+| Files / Agents / Monitor / SSH panel | `Ctrl+Shift+1` / `2` / `3` / `4` |
 
 ## Technical design
 

@@ -168,6 +168,7 @@ impl Layout {
             Activity::Panel(Panel::Files),
             Activity::Panel(Panel::Agents),
             Activity::Panel(Panel::Monitor),
+            Activity::Panel(Panel::Ssh),
             Activity::Settings,
         ];
         let group_x = right - m.px(10.0) - (group.len() as f32 * step - m.px(4.0));
@@ -240,6 +241,11 @@ pub enum FileAction {
     KillProcess,
     ConfirmKill,
     Cancel,
+    /// SSH hosts (`ContextMenu::ssh`).
+    Connect,
+    ConnectSplit,
+    CopySshCommand,
+    EditSshConfig,
 }
 
 impl FileAction {
@@ -251,6 +257,10 @@ impl FileAction {
             Self::KillProcess => "Kill Process…",
             Self::ConfirmKill => "Kill",
             Self::Cancel => "Cancel",
+            Self::Connect => "Connect",
+            Self::ConnectSplit => "Connect in Split Right",
+            Self::CopySshCommand => "Copy ssh Command",
+            Self::EditSshConfig => "Edit in SSH Config",
             Self::Open => "Open",
             Self::OpenExternally => "Open with Default App",
             Self::Cd => "cd Here",
@@ -280,6 +290,8 @@ pub struct ContextMenu {
     pub process: Option<(u32, String)>,
     pub sessions: Option<std::path::PathBuf>,
     pub pane: Option<PaneId>,
+    /// SSH host alias the menu is about.
+    pub ssh: Option<String>,
 }
 
 impl ContextMenu {
@@ -306,6 +318,7 @@ impl ContextMenu {
             process: Some((a.pid, a.name.clone())),
             sessions: a.sessions_dir.clone(),
             pane: e.pane.map(|(p, _)| p),
+            ssh: None,
         }
     }
 
@@ -319,6 +332,7 @@ impl ContextMenu {
             process: Some((pid, name)),
             sessions: None,
             pane: None,
+            ssh: None,
         }
     }
 
@@ -367,6 +381,30 @@ impl ContextMenu {
             process: None,
             sessions: None,
             pane: None,
+            ssh: None,
+        }
+    }
+
+    /// Menu of an SSH host (`target` = the config file, for config hosts).
+    pub fn ssh(x: f32, y: f32, host: &mao_ssh::Host) -> Self {
+        use FileAction::*;
+        let mut items = vec![Connect, ConnectSplit, CopySshCommand];
+        let target = match &host.origin {
+            mao_ssh::Origin::Config { file, .. } => {
+                items.push(EditSshConfig);
+                file.clone()
+            }
+            mao_ssh::Origin::KnownHost => std::path::PathBuf::new(),
+        };
+        Self {
+            x,
+            y,
+            target,
+            items,
+            process: None,
+            sessions: None,
+            pane: None,
+            ssh: Some(host.alias.clone()),
         }
     }
 
@@ -430,6 +468,8 @@ pub enum Hit {
     Process(u32),
     /// Maō or his speech bubble.
     Mascot,
+    /// The SSH panel's *Edit SSH config* button.
+    SshEditConfig,
 }
 
 /// What hit-testing needs to know about the window.
@@ -550,6 +590,9 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
             if m.window_buttons && !m.sidebar_right && y < sb.y + m.tab_bar {
                 return Hit::TitleBar;
             }
+            if sidebar.panel == Panel::Ssh && panel_hits.ssh_edit.contains(x, y) {
+                return Hit::SshEditConfig;
+            }
             if layout.sidebar_rows.contains(x, y) {
                 let row = ((y - layout.sidebar_rows.y) / m.row) as usize;
                 match sidebar.panel {
@@ -568,6 +611,12 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
                     Panel::Monitor => {
                         if let Some(hit) = panel_hits.hit(x, y) {
                             return hit;
+                        }
+                    }
+                    Panel::Ssh => {
+                        let i = row + sidebar.ssh.scroll;
+                        if sidebar.ssh.host_at_row(i).is_some() {
+                            return Hit::SidebarRow(i);
                         }
                     }
                 }
@@ -706,6 +755,7 @@ const KEY_DOC: u64 = 18 << 48;
 const KEY_WINDOW_BUTTON: u64 = 23 << 48;
 pub(crate) const KEY_AGENTS: u64 = 19 << 48;
 pub(crate) const KEY_MONITOR: u64 = 20 << 48;
+pub(crate) const KEY_SSH: u64 = 26 << 48;
 const KEY_BADGE: u64 = 21 << 48;
 
 /// Icon glyphs for one icon font (code points differ per font).
@@ -713,6 +763,7 @@ struct Icons {
     files: &'static str,
     agents: &'static str,
     monitor: &'static str,
+    ssh: &'static str,
     settings: &'static str,
     chevron_right: &'static str,
     chevron_down: &'static str,
@@ -737,6 +788,8 @@ const SEGOE_ICONS: Icons = Icons {
     files: "\u{EC50}",
     agents: "\u{E99A}",
     monitor: "\u{E9D9}",
+    // Globe.
+    ssh: "\u{E774}",
     settings: "\u{E713}",
     chevron_right: "\u{E76C}",
     chevron_down: "\u{E70D}",
@@ -753,6 +806,8 @@ const NERD_ICONS: Icons = Icons {
     files: "\u{EAF0}",
     agents: "\u{EB08}",
     monitor: "\u{EB31}",
+    // `cod-remote`.
+    ssh: "\u{EB3A}",
     settings: "\u{EB51}",
     chevron_right: "\u{EAB6}",
     chevron_down: "\u{EAB4}",
@@ -768,6 +823,7 @@ const TEXT_ICONS: Icons = Icons {
     files: "≡",
     agents: "◎",
     monitor: "◔",
+    ssh: "⇄",
     settings: "⚙",
     chevron_right: "▸",
     chevron_down: "▾",
@@ -896,6 +952,7 @@ fn draw_activity_buttons(ui: &mut UiFrame, s: &DrawState<'_>) {
             Activity::Panel(Panel::Files) => icons.files,
             Activity::Panel(Panel::Agents) => icons.agents,
             Activity::Panel(Panel::Monitor) => icons.monitor,
+            Activity::Panel(Panel::Ssh) => icons.ssh,
             Activity::Settings => icons.settings,
         };
         let color = if active || hovered { c.fg } else { c.dim };
@@ -954,6 +1011,7 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
         Panel::Files => "EXPLORER",
         Panel::Agents => "AGENTS",
         Panel::Monitor => "SYSTEM MONITOR",
+        Panel::Ssh => "SSH",
     };
     let mut t = text(
         KEY_SIDEBAR,
@@ -1000,6 +1058,10 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
                 .map_or_else(String::new, |snap| snap.host.clone());
             subtitle(ui, host);
             return panels::draw_monitor(ui, s);
+        }
+        Panel::Ssh => {
+            subtitle(ui, panels::ssh_summary(s));
+            return panels::draw_ssh(ui, s, r);
         }
     }
     PanelHits::default()
@@ -2123,9 +2185,9 @@ mod tests {
         assert_eq!(l.content, Rect::new(0.0, 36.0, 1000.0, 540.0));
         // Panel buttons and settings together at the right end.
         let buttons: Vec<Rect> = l.activity_buttons.iter().map(|(_, r)| *r).collect();
-        assert_eq!(buttons.len(), 4);
-        assert_eq!(buttons[3], Rect::new(1000.0 - 10.0 - 28.0, 4.0, 28.0, 28.0));
-        assert_eq!(buttons[0].x, buttons[3].x - 3.0 * 32.0);
+        assert_eq!(buttons.len(), 5);
+        assert_eq!(buttons[4], Rect::new(1000.0 - 10.0 - 28.0, 4.0, 28.0, 28.0));
+        assert_eq!(buttons[0].x, buttons[4].x - 4.0 * 32.0);
         assert_eq!(l.tabs.len(), 3);
         assert_eq!(l.tabs[0].x, 0.0);
         assert!(l.plus.right() <= buttons[0].x);

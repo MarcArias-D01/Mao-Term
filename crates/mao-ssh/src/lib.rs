@@ -3,12 +3,15 @@
 //! Read-only: Mao-Term never rewrites these files (ADR 0008).
 //! See `docs/specs/ssh-manager.md`.
 
+mod command;
 mod config;
 mod known_hosts;
+mod platform;
 mod service;
 
 use std::path::{Path, PathBuf};
 
+pub use command::host_of_command;
 pub use config::resolve;
 pub use service::HostService;
 
@@ -52,13 +55,30 @@ impl Host {
 }
 
 /// The user's `~/.ssh` folder (`%USERPROFILE%\.ssh` on Windows).
+/// `MAO_SSH_DIR` overrides it (tests: never touch the real one).
 pub fn ssh_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("MAO_SSH_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     directories::BaseDirs::new().map(|d| d.home_dir().join(".ssh"))
 }
 
 /// Path of the user's OpenSSH config file.
 pub fn config_path() -> Option<PathBuf> {
     ssh_dir().map(|d| d.join("config"))
+}
+
+/// Creates `ssh_dir` and an empty `config` in it if they are missing (private
+/// permissions on Unix), and returns the config's path. Never overwrites.
+pub fn ensure_config(ssh_dir: &Path) -> std::io::Result<PathBuf> {
+    let path = ssh_dir.join("config");
+    if !ssh_dir.is_dir() {
+        platform::create_private_dir(ssh_dir)?;
+    }
+    match platform::create_private_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(path),
+    }
 }
 
 /// All hosts: config hosts in file order, then known hosts not already listed.
@@ -114,6 +134,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn ensure_config_creates_once_and_never_clobbers() {
+        let dir = temp_dir("ensure").join(".ssh");
+        let path = ensure_config(&dir).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&path), 0o600);
+        }
+        std::fs::write(&path, "Host keep\n").unwrap();
+        ensure_config(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Host keep\n");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]
