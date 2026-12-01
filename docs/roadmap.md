@@ -102,6 +102,8 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Search (`Ctrl+F`, all matches highlighted), mouse selection, copy, keyboard scrolling.
 - ✅ `mao open <file>` in pwsh/bash/zsh/fish via OSC 7770 (ConPTY passes it through); opens from the file tree (click = preview).
 - ✅ Idle CPU 0% with documents open; grammars (~50 MB) freed when the last document closes.
+- ✅ Editing text documents after a click ([document-editing](specs/document-editing.md)): undo/redo, indent, line moves, atomic save keeping encoding/line endings/permissions, conflict warning, close/quit guards; ~0.1 ms per keystroke in a 9 MB file.
+- ⬜ Find & replace (`Ctrl+H`).
 - ⬜ Palette `Open File…` / quick open, Ctrl+click on paths in terminal output.
 - ⬜ Huge files (> 64 MB) by chunks/mmap; lazy highlighting of the visible part only.
 - ⬜ Inline images in Markdown, clickable links, JSON folding, animated GIFs.
@@ -129,6 +131,8 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ App icon ([ADR 0006](decisions/0006-app-icon.md)): grey pixel-art terminal tile with Maō's horns and `>_`; in the exe, title bar, taskbar and Alt+Tab.
 - ✅ Sidebar runs the full window height; the tab bar starts at its right edge.
 - ✅ Sidebar on the right as an option (`[sidebar] position`, Settings); fixed resizing by drag (it jumped back since the full-height layout).
+- ✅ SSH manager ([ssh-manager](specs/ssh-manager.md)): hosts from `~/.ssh/config` + known_hosts, completion for ssh/scp/sftp/rsync, SSH panel (`Ctrl+Shift+4`), *Connect to SSH Host…*. Windows untested.
+- ⬜ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh`.
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
 - ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).

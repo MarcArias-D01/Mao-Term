@@ -15,8 +15,24 @@ pub struct Row {
 /// Splits every line of `doc` into rows at most `width` cells wide (word
 /// wrapping). With `wrap` off each line is one row (except nothing changes).
 pub fn layout(doc: &TextDoc, width: usize, wrap: bool) -> Vec<Row> {
-    let mut rows = Vec::with_capacity(doc.lines.len());
-    for (i, line) in doc.lines.iter().enumerate() {
+    layout_lines(doc, 0..doc.lines.len(), width, wrap)
+}
+
+/// Rows of lines `range` only (to re-wrap just the lines an edit changed).
+pub fn layout_lines(
+    doc: &TextDoc,
+    range: std::ops::Range<usize>,
+    width: usize,
+    wrap: bool,
+) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(range.len());
+    for (i, line) in doc
+        .lines
+        .iter()
+        .enumerate()
+        .take(range.end)
+        .skip(range.start)
+    {
         if !wrap || line.nowrap || line.rule {
             rows.push(Row {
                 line: i as u32,

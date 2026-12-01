@@ -79,6 +79,11 @@ impl Workspace {
         self.docs.get(&self.focused_id()?)
     }
 
+    pub fn focused_doc_mut(&mut self) -> Option<&mut DocPane> {
+        let id = self.focused_id()?;
+        self.docs.get_mut(&id)
+    }
+
     /// Short name of a pane, for tab titles.
     pub fn pane_name(&self, id: PaneId) -> String {
         if let Some(d) = self.docs.get(&id) {

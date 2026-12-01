@@ -1,13 +1,18 @@
 //! A document pane: shows a file loaded by `mao-docs` (Markdown, code, text,
-//! images) next to the terminals. See `docs/specs/document-viewer.md`.
+//! images) next to the terminals, and edits text files.
+//! See `docs/specs/document-viewer.md` and `docs/specs/document-editing.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use mao_docs::edit::{self, Buffer};
 use mao_docs::layout::{self, Row};
 use mao_docs::model::char_width;
-use mao_docs::{Content, Document, Kind, Style, TextDoc};
-use mao_render::{CellMetrics, CellStyle, GridCell, ImageData, ImageDraw, Renderer, Rgb8};
+use mao_docs::{Content, Document, Kind, Line, Source, Style, StyledText, TextDoc, text};
+use mao_render::{
+    CellMetrics, CellStyle, Cursor, CursorShape, GridCell, ImageData, ImageDraw, Renderer, Rgb8,
+};
 use mao_ui::{PaneId, Rect};
 
 /// Colors of the text view.
@@ -63,6 +68,49 @@ pub struct Search {
     pub current: usize,
 }
 
+/// An editing command (keys are mapped to these by the app).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditCmd {
+    Type(String),
+    Paste(String),
+    Newline,
+    Backspace,
+    Delete,
+    DeleteWordBack,
+    DeleteWordForward,
+    Indent,
+    Outdent,
+    /// Movement; `true` extends the selection.
+    Left(bool),
+    Right(bool),
+    WordLeft(bool),
+    WordRight(bool),
+    Up(bool),
+    Down(bool),
+    PageUp(bool),
+    PageDown(bool),
+    Home(bool),
+    End(bool),
+    DocStart(bool),
+    DocEnd(bool),
+    SelectAll,
+    Undo,
+    Redo,
+    DuplicateLines,
+    MoveLinesUp,
+    MoveLinesDown,
+    /// Returns the selection and deletes it.
+    Cut,
+    /// Collapses the selection (Esc).
+    Collapse,
+}
+
+/// Highlighting of edited text is requested this long after the last edit.
+const HIGHLIGHT_DELAY: Duration = Duration::from_millis(120);
+/// Larger texts are never re-highlighted (as when loading).
+const HIGHLIGHT_LIMIT: usize = 4 * 1024 * 1024;
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+
 const ZOOM_STEP: f32 = 1.25;
 const MIN_ZOOM: f32 = 0.02;
 const MAX_ZOOM: f32 = 64.0;
@@ -100,6 +148,25 @@ pub struct DocPane {
     pub search: Option<Search>,
     /// The grid must be redrawn.
     pub dirty: bool,
+    /// The editable text (text files that decoded losslessly).
+    pub editor: Option<Buffer>,
+    /// The editor's lines as shown (styled), while the editor is in use.
+    view: Option<TextDoc>,
+    /// The file as last read or saved (to tell our own saves from others').
+    disk: Option<Arc<Source>>,
+    /// The file changed on disk while there were unsaved edits.
+    pub conflict: bool,
+    /// The caret is shown and keys edit (after a click in the text).
+    pub editing: bool,
+    /// When to ask for highlighting of the edited text.
+    highlight_due: Option<Instant>,
+    /// (edit version, undo state) of the save in flight.
+    saving: Option<(u64, u64)>,
+    pub save_error: Option<String>,
+    /// Last click: time, position and count (double/triple click).
+    last_click: Option<(Instant, edit::Pos, u8)>,
+    /// Close the pane once the save in flight succeeds.
+    pub close_when_saved: bool,
 }
 
 impl DocPane {
@@ -132,6 +199,16 @@ impl DocPane {
             panning: None,
             search: None,
             dirty: true,
+            editor: None,
+            view: None,
+            disk: None,
+            conflict: false,
+            editing: false,
+            highlight_due: None,
+            saving: None,
+            save_error: None,
+            last_click: None,
+            close_when_saved: false,
         }
     }
 
@@ -157,19 +234,45 @@ impl DocPane {
     }
 
     pub fn name(&self) -> String {
-        self.path.file_name().map_or_else(
+        let name = self.path.file_name().map_or_else(
             || self.path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
-        )
+        );
+        if self.is_modified() {
+            format!("● {name}")
+        } else {
+            name
+        }
+    }
+
+    /// Unsaved edits.
+    pub fn is_modified(&self) -> bool {
+        self.editor.as_ref().is_some_and(Buffer::is_dirty)
+    }
+
+    /// The editor applies to what is on screen (Markdown: only its source).
+    pub fn editable_view(&self) -> bool {
+        self.editor.is_some() && (!self.is_markdown() || self.source)
     }
 
     /// A (re)loaded version of the document arrived.
     pub fn set_document(&mut self, doc: Arc<Document>) {
+        // Highlighting of edited text: only the one made for the current text.
+        if let Some(version) = doc.edit_version {
+            if self.editor.as_ref().is_some_and(|e| e.version() == version) {
+                self.doc = Some(doc);
+                self.rebuild_view();
+                self.dirty = true;
+            }
+            return;
+        }
+        self.take_disk_version(&doc);
         let at_bottom = self.doc.is_some() && self.scroll > 0 && self.scroll >= self.max_scroll();
         self.doc = Some(doc);
         self.layout_key = None;
         self.image_ready = false;
         self.selection = None;
+        self.rebuild_view();
         self.ensure_layout();
         self.scroll = if at_bottom {
             // Following the end of a growing file (logs).
@@ -185,7 +288,76 @@ impl DocPane {
         self.doc.as_ref().is_some_and(|d| d.kind == Kind::Markdown)
     }
 
+    /// Updates the editor for a version of the file read from disk: our own
+    /// save coming back, an outside change (taken if there are no unsaved
+    /// edits, else flagged as a conflict), or the first load.
+    fn take_disk_version(&mut self, doc: &Document) {
+        let Some(src) = doc.source.clone().filter(|s| s.editable) else {
+            self.editor = None;
+            self.view = None;
+            self.editing = false;
+            self.disk = None;
+            return;
+        };
+        let changed = self.disk.as_ref().is_none_or(|d| d.text != src.text);
+        match self.editor.as_mut() {
+            Some(ed) if changed => {
+                if src.text == ed.text() {
+                    // Disk caught up with the buffer (our save).
+                    self.conflict = false;
+                } else if ed.is_dirty() {
+                    self.conflict = true;
+                } else {
+                    let caret = ed.cursor.head;
+                    *ed = Buffer::new(&src.text, src.encoding);
+                    ed.set_cursor(caret, false);
+                    self.conflict = false;
+                }
+            }
+            Some(_) => {}
+            None => self.editor = Some(Buffer::new(&src.text, src.encoding)),
+        }
+        self.disk = Some(src);
+    }
+
+    /// Builds the shown lines from the editor, styled from the loaded
+    /// document where the text matches (restyled where it doesn't).
+    fn rebuild_view(&mut self) {
+        let Some(ed) = self.editor.as_ref() else {
+            self.view = None;
+            return;
+        };
+        let source_doc = match &self.doc.as_ref().map(|d| &d.content) {
+            Some(Content::Markdown { source, .. }) => Some(source),
+            Some(Content::Text(t)) => Some(t),
+            _ => None,
+        };
+        let lines = (0..ed.line_count())
+            .map(|i| {
+                let shown = text::clean_line(ed.line(i));
+                let content = match source_doc.and_then(|d| d.lines.get(i)) {
+                    Some(l) if l.content.text == shown => l.content.clone(),
+                    Some(l) => l.content.restyle(&shown),
+                    None => StyledText::plain(shown),
+                };
+                Line::new(content)
+            })
+            .collect();
+        self.view = Some(TextDoc {
+            lines,
+            gutter: true,
+        });
+        self.layout_key = None;
+        self.ensure_layout();
+        self.scroll = self.scroll.min(self.max_scroll());
+    }
+
     pub fn text(&self) -> Option<&TextDoc> {
+        if self.editable_view()
+            && let Some(view) = &self.view
+        {
+            return Some(view);
+        }
         match &self.doc.as_ref()?.content {
             Content::Markdown { rendered, source } => {
                 Some(if self.source { source } else { rendered })
@@ -320,7 +492,13 @@ impl DocPane {
             (r.line as usize) < pos.line
                 || (r.line as usize == pos.line && (r.end as usize) <= pos.byte)
         });
-        i.min(self.layout.len().saturating_sub(1))
+        // The end of a line belongs to its last row, not to the next line.
+        let overshot = self
+            .layout
+            .get(i)
+            .is_none_or(|r| r.line as usize != pos.line);
+        let back = i > 0 && overshot && self.layout[i - 1].line as usize == pos.line;
+        (if back { i - 1 } else { i }).min(self.layout.len().saturating_sub(1))
     }
 
     // ---- drawing ----
@@ -412,7 +590,38 @@ impl DocPane {
             self.row_cells(self.scroll + r, colors, buf);
             renderer.set_row(self.id, r, buf.drain(..));
         }
-        renderer.set_cursor(self.id, None);
+        renderer.set_cursor(self.id, self.caret(colors));
+    }
+
+    /// Where to draw the caret (a beam), if editing and on screen.
+    fn caret(&self, colors: &DocColors) -> Option<Cursor> {
+        if !self.editing || !self.editable_view() {
+            return None;
+        }
+        let head = self.editor.as_ref()?.cursor.head;
+        let pos = self.shown_pos(head);
+        let index = self.row_of(pos);
+        let row = self.layout.get(index)?;
+        if index < self.scroll || index >= self.scroll + self.rows {
+            return None;
+        }
+        let line = &self.text()?.lines[pos.line];
+        let mut col =
+            width_of(&line.content.text[row.start as usize..pos.byte.max(row.start as usize)]);
+        if row.cont {
+            col += line.cont.width();
+        }
+        if !self.wrap {
+            col = col.checked_sub(self.hscroll)?;
+        }
+        let col = self.gutter() + col;
+        (col < self.cols).then_some(Cursor {
+            row: index - self.scroll,
+            col,
+            shape: CursorShape::Beam,
+            color: colors.fg,
+            wide: false,
+        })
     }
 
     fn row_cells(&self, index: usize, colors: &DocColors, out: &mut Vec<GridCell>) {
@@ -445,7 +654,7 @@ impl DocPane {
             ..blank
         }));
 
-        let (sel_start, sel_end) = match self.selection {
+        let (sel_start, sel_end) = match self.current_selection() {
             Some((a, b)) if a != b => (a.min(b), a.max(b)),
             _ => (Pos::default(), Pos::default()),
         };
@@ -627,7 +836,279 @@ impl DocPane {
         if doc.pending_highlight {
             parts.push("highlighting…".into());
         }
+        if let Some(ed) = self.editor.as_ref().filter(|_| self.editable_view()) {
+            if self.editing {
+                let h = ed.cursor.head;
+                let col = text::display_col(ed.line(h.line), h.byte) + 1;
+                parts.push(format!("Ln {}, Col {col}", h.line + 1));
+            }
+            parts.push(ed.indent.label());
+            parts.push(ed.eol_label().into());
+            parts.push(ed.encoding.label().into());
+        } else if self.text().is_some() && doc.source.is_some() {
+            parts.push("read-only".into());
+        }
         parts.join("  ·  ")
+    }
+
+    /// A warning for the header (conflict or failed save), if any.
+    pub fn alert(&self) -> Option<String> {
+        if let Some(e) = &self.save_error {
+            return Some(format!("Not saved: {e}"));
+        }
+        self.conflict
+            .then(|| "Changed on disk — F5 reloads it, Ctrl+S keeps yours".to_owned())
+    }
+
+    // ---- editing ----
+
+    /// Display position (line, byte in the shown text) of a raw position.
+    fn shown_pos(&self, p: edit::Pos) -> Pos {
+        let raw = self.editor.as_ref().map_or("", |e| e.line(p.line));
+        Pos {
+            line: p.line,
+            byte: text::display_offset(raw, p.byte),
+        }
+    }
+
+    /// Raw position of a display position.
+    fn raw_pos(&self, p: Pos) -> edit::Pos {
+        let raw = self.editor.as_ref().map_or("", |e| e.line(p.line));
+        edit::Pos::new(p.line, text::raw_offset(raw, p.byte))
+    }
+
+    /// Runs an editing command. Returns the cut text for [`EditCmd::Cut`].
+    pub fn edit(&mut self, cmd: EditCmd) -> Option<String> {
+        if !self.editable_view() {
+            return None;
+        }
+        let page = self.rows.saturating_sub(1).max(1) as isize;
+        let ed = self.editor.as_mut()?;
+        let mut cut = None;
+        match cmd {
+            EditCmd::Type(t) => {
+                let mut chars = t.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => ed.type_char(c),
+                    _ => ed.insert(&t),
+                }
+            }
+            EditCmd::Paste(t) => {
+                ed.break_group();
+                ed.insert(&t);
+                ed.break_group();
+            }
+            EditCmd::Newline => ed.newline(),
+            EditCmd::Backspace => ed.backspace(),
+            EditCmd::Delete => ed.delete(),
+            EditCmd::DeleteWordBack => ed.delete_word_back(),
+            EditCmd::DeleteWordForward => ed.delete_word_forward(),
+            EditCmd::Indent => ed.indent(),
+            EditCmd::Outdent => ed.outdent(),
+            EditCmd::Left(x) => ed.left(x),
+            EditCmd::Right(x) => ed.right(x),
+            EditCmd::WordLeft(x) => ed.word_left_move(x),
+            EditCmd::WordRight(x) => ed.word_right_move(x),
+            EditCmd::Up(x) => ed.vertical(-1, x),
+            EditCmd::Down(x) => ed.vertical(1, x),
+            EditCmd::PageUp(x) => ed.vertical(-page, x),
+            EditCmd::PageDown(x) => ed.vertical(page, x),
+            EditCmd::Home(x) => ed.home(x),
+            EditCmd::End(x) => ed.end(x),
+            EditCmd::DocStart(x) => ed.doc_start(x),
+            EditCmd::DocEnd(x) => ed.doc_end(x),
+            EditCmd::SelectAll => ed.select_all(),
+            EditCmd::Undo => {
+                ed.undo();
+            }
+            EditCmd::Redo => {
+                ed.redo();
+            }
+            EditCmd::DuplicateLines => ed.duplicate_lines(),
+            EditCmd::MoveLinesUp => ed.move_lines(false),
+            EditCmd::MoveLinesDown => ed.move_lines(true),
+            EditCmd::Cut => {
+                cut = ed.selected_text();
+                if cut.is_some() {
+                    ed.backspace();
+                }
+            }
+            EditCmd::Collapse => {
+                let head = ed.cursor.head;
+                ed.set_cursor(head, false);
+            }
+        }
+        self.editing = true;
+        self.after_edit();
+        cut
+    }
+
+    /// Brings the view up to date with the editor: re-wraps only the lines
+    /// that changed, schedules highlighting, keeps the caret in view.
+    fn after_edit(&mut self) {
+        let splices = self
+            .editor
+            .as_mut()
+            .map(Buffer::take_splices)
+            .unwrap_or_default();
+        if !splices.is_empty() {
+            self.highlight_due = Some(Instant::now() + HIGHLIGHT_DELAY);
+            self.save_error = None;
+            let gutter_before = self.gutter();
+            for sp in splices {
+                self.apply_splice(sp);
+            }
+            if self.gutter() != gutter_before {
+                self.layout_key = None;
+            }
+            self.ensure_layout();
+            self.refresh_search();
+        }
+        self.reveal_caret();
+        self.dirty = true;
+    }
+
+    fn apply_splice(&mut self, sp: edit::Splice) {
+        let cols = self.text_cols();
+        let (Some(ed), Some(view)) = (self.editor.as_ref(), self.view.as_mut()) else {
+            return;
+        };
+        let old_end = (sp.start + sp.removed).min(view.lines.len());
+        let template = |k: usize| {
+            view.lines
+                .get((sp.start + k).min(old_end.saturating_sub(1)))
+                .map(|l| l.content.clone())
+        };
+        let new_lines: Vec<Line> = (0..sp.inserted)
+            .map(|k| {
+                let shown = text::clean_line(ed.line(sp.start + k));
+                Line::new(match template(k) {
+                    Some(old) if old.text == shown => old,
+                    Some(old) => old.restyle(&shown),
+                    None => StyledText::plain(shown),
+                })
+            })
+            .collect();
+        view.lines.splice(sp.start..old_end, new_lines);
+        if self.layout_key.is_none() {
+            return;
+        }
+        let from = self
+            .layout
+            .partition_point(|r| (r.line as usize) < sp.start);
+        let to = self.layout.partition_point(|r| (r.line as usize) < old_end);
+        let rows = layout::layout_lines(view, sp.start..sp.start + sp.inserted, cols, self.wrap);
+        let added = rows.len();
+        self.layout.splice(from..to, rows);
+        let delta = sp.inserted as i64 - (old_end - sp.start) as i64;
+        if delta != 0 {
+            for r in &mut self.layout[from + added..] {
+                r.line = (r.line as i64 + delta) as u32;
+            }
+        }
+    }
+
+    /// Scrolls so the caret is on screen.
+    fn reveal_caret(&mut self) {
+        let Some(head) = self.editor.as_ref().map(|e| e.cursor.head) else {
+            return;
+        };
+        let pos = self.shown_pos(head);
+        let row = self.row_of(pos);
+        if row < self.scroll {
+            self.scroll = row;
+        } else if row >= self.scroll + self.rows {
+            self.scroll = (row + 1 - self.rows).min(self.max_scroll());
+        }
+        if !self.wrap {
+            let col = self.text().map_or(0, |t| {
+                t.lines.get(pos.line).map_or(0, |l| {
+                    width_of(&l.content.text[..pos.byte.min(l.content.text.len())])
+                })
+            });
+            let visible = self.text_cols();
+            if col < self.hscroll {
+                self.hscroll = col.saturating_sub(4);
+            } else if col >= self.hscroll + visible {
+                self.hscroll = col + 4 - visible.min(col + 4);
+            }
+        }
+    }
+
+    /// Text to highlight, once the edits have paused (see `HIGHLIGHT_DELAY`).
+    pub fn highlight_request(&mut self, now: Instant) -> Option<(PathBuf, Arc<Source>, u64)> {
+        if self.highlight_due.is_none_or(|t| t > now) {
+            return None;
+        }
+        self.highlight_due = None;
+        let ed = self.editor.as_ref()?;
+        let text = ed.text();
+        if text.len() > HIGHLIGHT_LIMIT {
+            return None;
+        }
+        let source = Arc::new(Source {
+            text,
+            encoding: ed.encoding,
+            editable: true,
+        });
+        Some((self.path.clone(), source, ed.version()))
+    }
+
+    /// When the next highlight request is due (for the event loop's timer).
+    pub fn highlight_due(&self) -> Option<Instant> {
+        self.highlight_due
+    }
+
+    /// Bytes to write for Ctrl+S, and the version they are (the pane remembers
+    /// it until [`Self::on_saved`]).
+    pub fn save_request(&mut self) -> Option<(PathBuf, Vec<u8>, u64)> {
+        let ed = self.editor.as_ref()?;
+        self.saving = Some((ed.version(), ed.state_id()));
+        Some((self.path.clone(), ed.to_bytes(), ed.version()))
+    }
+
+    pub fn on_saved(&mut self, version: u64, result: Result<(), String>) {
+        let Some((saved_version, state)) = self.saving.take_if(|(v, _)| *v == version) else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.save_error = None;
+                self.conflict = false;
+                if let Some(ed) = self.editor.as_mut() {
+                    ed.mark_saved_at(state);
+                    // What is on disk now (so our own save isn't seen as an
+                    // outside change when the watcher reloads it).
+                    if ed.version() == saved_version {
+                        self.disk = Some(Arc::new(Source {
+                            text: ed.text(),
+                            encoding: ed.encoding,
+                            editable: true,
+                        }));
+                    }
+                }
+            }
+            Err(e) => {
+                self.save_error = Some(e);
+                self.close_when_saved = false;
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Throws the edits away and shows the file as on disk (F5 on a conflict).
+    pub fn discard_edits(&mut self) {
+        if let Some(src) = self.disk.clone()
+            && let Some(ed) = self.editor.as_mut()
+        {
+            let caret = ed.cursor.head;
+            *ed = Buffer::new(&src.text, src.encoding);
+            ed.set_cursor(caret, false);
+        }
+        self.conflict = false;
+        self.save_error = None;
+        self.rebuild_view();
+        self.dirty = true;
     }
 
     // ---- mouse & selection ----
@@ -671,12 +1152,30 @@ impl DocPane {
         let Some(pos) = self.pos_at(x, y) else {
             return;
         };
+        self.selecting = true;
+        self.dirty = true;
+        if self.editable_view() {
+            let raw = self.raw_pos(pos);
+            let now = Instant::now();
+            let count = match self.last_click {
+                Some((t, p, n)) if !extend && p == raw && now - t < MULTI_CLICK => n % 3 + 1,
+                _ => 1,
+            };
+            self.last_click = Some((now, raw, count));
+            if let Some(ed) = self.editor.as_mut() {
+                match count {
+                    2 => ed.select_word(raw),
+                    3 => ed.select_line(raw.line),
+                    _ => ed.set_cursor(raw, extend),
+                }
+            }
+            self.editing = true;
+            return;
+        }
         self.selection = match (self.selection, extend) {
             (Some((anchor, _)), true) => Some((anchor, pos)),
             _ => Some((pos, pos)),
         };
-        self.selecting = true;
-        self.dirty = true;
     }
 
     /// Pointer moved with the button held. Returns whether to redraw.
@@ -694,12 +1193,32 @@ impl DocPane {
         } else if y > self.body.bottom() {
             self.scroll_by(1);
         }
+        if self.editable_view() {
+            let Some(pos) = self.pos_at(x, y) else {
+                return false;
+            };
+            let raw = self.raw_pos(pos);
+            if let Some(ed) = self.editor.as_mut() {
+                ed.set_cursor(raw, true);
+            }
+            self.dirty = true;
+            return true;
+        }
         if let (Some(pos), Some((anchor, _))) = (self.pos_at(x, y), self.selection) {
             self.selection = Some((anchor, pos));
             self.dirty = true;
             return true;
         }
         false
+    }
+
+    /// The selection in display positions (the editor's while editing).
+    fn current_selection(&self) -> Option<(Pos, Pos)> {
+        if self.editable_view() {
+            let c = self.editor.as_ref()?.cursor;
+            return Some((self.shown_pos(c.anchor), self.shown_pos(c.head)));
+        }
+        self.selection
     }
 
     pub fn release(&mut self) {
@@ -712,6 +1231,10 @@ impl DocPane {
     }
 
     pub fn select_all(&mut self) {
+        if self.editable_view() {
+            self.edit(EditCmd::SelectAll);
+            return;
+        }
         if let Some(t) = self.text() {
             let last = t.lines.len().saturating_sub(1);
             let end = t.lines.last().map_or(0, |l| l.content.text.len());
@@ -727,6 +1250,9 @@ impl DocPane {
     }
 
     pub fn selected_text(&self) -> Option<String> {
+        if self.editable_view() {
+            return self.editor.as_ref()?.selected_text();
+        }
         let (a, b) = self.selection?;
         let (start, end) = (a.min(b), a.max(b));
         if start == end {
@@ -762,6 +1288,13 @@ impl DocPane {
     }
 
     pub fn clear_selection(&mut self) -> bool {
+        if self.editable_view()
+            && let Some(ed) = self.editor.as_mut()
+            && !ed.cursor.is_empty()
+        {
+            self.edit(EditCmd::Collapse);
+            return true;
+        }
         if self.selection.take().is_some() {
             self.dirty = true;
             return true;
@@ -870,10 +1403,14 @@ impl DocPane {
     }
 }
 
+/// Display width (cells) of shown text.
+fn width_of(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mao_docs::{Line, StyledText};
 
     fn pane(lines: &[&str]) -> DocPane {
         let mut p = DocPane::new(1, PathBuf::from("a.txt"));
@@ -890,6 +1427,8 @@ mod tests {
             size: 0,
             truncated: false,
             pending_highlight: false,
+            source: None,
+            edit_version: None,
         }));
         p.set_rect(
             Rect::new(0.0, 0.0, 100.0, 60.0),
@@ -948,6 +1487,154 @@ mod tests {
         p.search_step(false);
         assert_eq!(p.search.as_ref().unwrap().current, 2);
         assert_eq!(p.search_status().as_deref(), Some("3/3"));
+    }
+
+    /// A document as the loader makes it for `text` (editable).
+    fn loaded(text: &str) -> Arc<Document> {
+        let lines = mao_docs::text::lines(text);
+        Arc::new(Document {
+            path: PathBuf::from("a.txt"),
+            kind: Kind::Text,
+            content: Content::Text(mao_docs::text::plain_doc(&lines)),
+            size: text.len() as u64,
+            truncated: false,
+            pending_highlight: false,
+            source: Some(Arc::new(Source {
+                text: text.to_owned(),
+                encoding: mao_docs::Encoding::Utf8,
+                editable: true,
+            })),
+            edit_version: None,
+        })
+    }
+
+    fn editable(text: &str) -> DocPane {
+        let mut p = DocPane::new(1, PathBuf::from("a.txt"));
+        p.set_document(loaded(text));
+        p.set_rect(
+            Rect::new(0.0, 0.0, 200.0, 60.0),
+            10.0,
+            0.0,
+            CellMetrics {
+                width: 10.0,
+                height: 10.0,
+            },
+        );
+        p
+    }
+
+    fn row(p: &DocPane, i: usize) -> String {
+        let mut buf = Vec::new();
+        p.row_cells(i, &colors(), &mut buf);
+        buf.iter()
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn click_then_type_edits_and_rewraps_only_what_changed() {
+        let mut p = editable("one\r\n\ttwo\r\n");
+        assert!(p.editable_view());
+        // The final empty line is there to put the caret on.
+        assert_eq!(p.text().map(|t| t.lines.len()), Some(3));
+        // Click right after "one" (gutter is 3 cells: " 1 ").
+        p.press(3.0 * 10.0 + 35.0, 10.0 + 5.0, false);
+        p.release();
+        assert!(p.editing);
+        p.edit(EditCmd::Type("!".into()));
+        p.edit(EditCmd::Newline);
+        p.edit(EditCmd::Type("x".into()));
+        assert_eq!(row(&p, 0), " 1 one!");
+        assert_eq!(row(&p, 1), " 2 x");
+        assert_eq!(row(&p, 2), " 3     two");
+        assert!(p.is_modified());
+        assert_eq!(p.name(), "● a.txt");
+        // CRLF everywhere, the tab kept.
+        let (_, bytes, _) = p.save_request().unwrap();
+        assert_eq!(bytes, b"one!\r\nx\r\n\ttwo\r\n");
+        // The caret beam sits after the "x".
+        let caret = p.caret(&colors()).unwrap();
+        assert_eq!((caret.row, caret.col), (1, 4));
+        p.edit(EditCmd::Undo);
+        p.edit(EditCmd::Undo);
+        assert_eq!(row(&p, 1), " 2     two");
+    }
+
+    #[test]
+    fn own_save_is_not_a_conflict_but_an_outside_change_is() {
+        let mut p = editable("a\n");
+        p.editing = true;
+        p.edit(EditCmd::Type("b".into()));
+        let (_, _, version) = p.save_request().unwrap();
+        p.on_saved(version, Ok(()));
+        assert!(!p.is_modified());
+        // The watcher brings our own save back: nothing to do.
+        p.set_document(loaded("ba\n"));
+        assert!(!p.conflict);
+        // Edited again, and someone else changes the file: conflict, edits kept.
+        p.edit(EditCmd::Type("c".into()));
+        p.set_document(loaded("other\n"));
+        assert!(p.conflict);
+        assert!(p.alert().is_some());
+        let text = p.editor.as_ref().map(Buffer::text);
+        assert_eq!(text.as_deref(), Some("bca\n"));
+        // F5: take theirs.
+        p.discard_edits();
+        assert!(!p.conflict && !p.is_modified());
+        assert_eq!(row(&p, 0), " 1 other");
+    }
+
+    #[test]
+    fn clean_editor_follows_outside_changes() {
+        let mut p = editable("a\n");
+        p.set_document(loaded("a\nb\n"));
+        assert!(!p.conflict);
+        assert_eq!(row(&p, 1), " 2 b");
+    }
+
+    #[test]
+    fn lossy_or_truncated_files_are_read_only() {
+        let mut p = DocPane::new(1, PathBuf::from("a.txt"));
+        let mut doc = (*loaded("x\n")).clone();
+        if let Some(src) = doc.source.as_mut() {
+            Arc::make_mut(src).editable = false;
+        }
+        p.set_document(Arc::new(doc));
+        assert!(!p.editable_view());
+        assert!(p.edit(EditCmd::Type("y".into())).is_none());
+        assert!(p.info().contains("read-only"));
+    }
+
+    /// `cargo test --release -p mao-app typing_in_a_big_file -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing; run in release"]
+    fn typing_in_a_big_file() {
+        let line = "2026-12-01T08:00:00Z INFO request handled in 12 ms path=/api/v1/items\n";
+        let text = line.repeat(10 * 1024 * 1024 / line.len());
+        let mut p = editable(&text);
+        p.editing = true;
+        if let Some(ed) = p.editor.as_mut() {
+            ed.set_cursor(edit::Pos::new(70_000, 10), false);
+        }
+        let mut buf = Vec::new();
+        let start = Instant::now();
+        let n = 200;
+        for i in 0..n {
+            p.edit(if i % 20 == 19 {
+                EditCmd::Newline
+            } else {
+                EditCmd::Type("x".into())
+            });
+            // What a frame draws.
+            for r in 0..p.rows {
+                p.row_cells(p.scroll + r, &colors(), &mut buf);
+            }
+        }
+        let per_key = start.elapsed() / n;
+        println!("{} MB: {per_key:?} per keystroke", text.len() / 1024 / 1024);
+        assert!(per_key < Duration::from_millis(5), "{per_key:?}");
     }
 
     #[test]

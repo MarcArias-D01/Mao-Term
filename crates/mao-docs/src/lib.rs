@@ -2,6 +2,7 @@
 //! rendering, syntax highlighting, images, and wrapping text into rows.
 //! See `docs/specs/document-viewer.md`.
 
+pub mod edit;
 pub mod highlight;
 mod image;
 pub mod layout;
@@ -13,9 +14,10 @@ pub mod text;
 
 pub use load::human_size;
 pub use model::{
-    Content, Document, Image, ImageLevel, Kind, Line, Rgb, Style, StyledText, TextDoc,
+    Content, Document, Image, ImageLevel, Kind, Line, Rgb, Source, Style, StyledText, TextDoc,
 };
-pub use service::DocService;
+pub use service::{DocEvent, DocService};
+pub use text::Encoding;
 
 /// Colors used to render documents (derived from the terminal theme).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

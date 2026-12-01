@@ -1,8 +1,8 @@
 # Spec: Editing in document panes
 
-- **Status:** Approved
+- **Status:** In progress (editing and saving done; find & replace pending)
 - **Milestone:** M5 (follow-up)
-- **Crates:** `mao-docs`, `mao-input` (shared editing primitives), `mao-app`
+- **Crates:** `mao-docs` (`edit`, `text`, `service`), `mao-app` (`docpane.rs`)
 - **Related:** [document-viewer](document-viewer.md), [ssh-manager](ssh-manager.md)
 
 ## Goal
@@ -12,69 +12,89 @@ document tab, without opening another editor. Not an IDE: a solid, fast plain-te
 
 ## Scope
 
-- Text and code documents (and Markdown in *Source* view) become editable. Images, binary and
-  truncated (> 64 MB) files stay read-only.
+- Text and code documents (and Markdown in *Source* view) become editable. Images, binary,
+  truncated (> 64 MB) files and files that don't decode losslessly (invalid UTF-8) stay read-only:
+  saving them back would change bytes the user never touched.
 - Caret and selection: click, Shift+click, drag, double click (word), triple click (line);
   arrows, `Ctrl+←/→` (word), Home/End (smart home), `Ctrl+Home/End`, PgUp/PgDn, Shift variants.
-- Typing, Enter (keeps the indentation), Tab / Shift+Tab (indent/outdent selection; the file's
-  indent style: tabs or N spaces, detected), Backspace/Delete, `Ctrl+Backspace/Delete` (word).
-- Clipboard: `Ctrl+C/X/V`; `Ctrl+A`; `Ctrl+D` duplicate line, `Alt+↑/↓` move line(s).
-- Undo/redo (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), grouped by typing bursts.
-- Save `Ctrl+S`: atomic (temp + rename), keeps encoding (UTF-8 / UTF-16 with BOM), line endings
-  (CRLF/LF, as detected) and a final newline if the file had one. Unix permissions preserved.
-- Dirty state: `●` in the tab and the header; closing a dirty pane asks *Save / Discard / Cancel*.
-- Find & replace: the existing `Ctrl+F` bar gets a replace field (`Ctrl+H`): replace, replace all.
-- Highlighting refreshed while typing (only the edited lines and the ones after them, in the
-  background for big files).
-- External change while clean → reload (as today); while dirty → a bar: *File changed on disk —
-  Reload / Keep mine* (saving with *Keep mine* overwrites).
-- New files: *Edit SSH config* and similar actions can open a path that doesn't exist yet;
-  it's created on first save.
+- Typing (also AltGr characters: `@`, `#`, `€`…), Enter (keeps the indentation), Tab / Shift+Tab
+  (indent/outdent; the file's indent style, tabs or N spaces, detected), Backspace/Delete,
+  `Ctrl+Backspace/Delete` (word).
+- Clipboard: `Ctrl+C/X/V` (and `Ctrl+Shift+V`); `Ctrl+A`; `Ctrl+D` duplicate line(s),
+  `Alt+↑/↓` move line(s) (in a document, instead of moving focus between panes).
+- Undo/redo (`Ctrl+Z`, `Ctrl+Y` / `Ctrl+Shift+Z`), one step per word typed / run of deletes.
+- Save `Ctrl+S`: atomic (temp file in the same folder + rename), keeps the encoding (UTF-8, UTF-8
+  with BOM, UTF-16 LE/BE), each untouched line's own ending (new lines get the file's most
+  common one; mixed files stay mixed), the final newline or its absence, Unix permissions, and
+  follows symlinks (the target is replaced, not the link).
+- Dirty state: `●` in the tab and the header; closing a dirty pane asks *Save and Close / Close
+  Without Saving / Cancel*; quitting with unsaved documents asks *Quit Without Saving N Files /
+  Cancel*.
+- Find & replace: the `Ctrl+F` bar gets a replace field (`Ctrl+H`): replace, replace all. *(Pending.)*
+- External change while clean → the new text is taken (caret kept); while dirty → the header
+  warns *Changed on disk — F5 reloads it, Ctrl+S keeps yours*. Our own save coming back through
+  the watcher is recognized (same text as saved) and changes nothing.
 
 ## Out of scope
 
 - Multiple carets, code folding, LSP / completion, minimap, vim/emacs keymaps (Future, maybe never).
 - Rendered-Markdown editing (edit in *Source* view).
 - Remote files ([remote-sessions](remote-sessions.md) v1 is read-only for files).
+- Creating files from the editor (*Edit SSH config* creates `~/.ssh/config` before opening it).
 
 ## Behavior
 
-- Opening a document still shows it read-only-looking (no caret) until you click in the text or
-  press a key that edits; there is no separate "edit mode" toggle.
-- A read-only document (image, binary, truncated, no write permission) shows *read-only* in the
-  header; typing does nothing.
-- The status bar shows `Ln, Col`, indentation (`Spaces: 4` / `Tabs`), line ending and encoding
-  while a document pane is focused.
+- Opening a document shows it as before (no caret; arrows/Space/PgUp scroll) until you **click
+  in the text**: then the caret (a beam) appears and keys edit. `Esc` collapses the selection,
+  and a second `Esc` leaves editing (keys scroll again). Starting on a click, not on any key, means
+  Space-to-scroll in a document you are only reading never edits it.
+- A read-only document shows *read-only* in the header; typing does nothing.
+- While editing, the header shows `Ln, Col`, indentation (`Spaces: 4` / `Tabs`), line ending
+  (`LF`/`CRLF`) and encoding. (In the header rather than the status bar: it belongs to that pane.)
+- `F5` reloads; with unsaved edits it only does so to resolve a conflict (taking the disk version).
 
 ## Technical design
 
-- **Buffer**: rope (`ropey`, MIT; to be confirmed against `rust-conventions`) in `mao-docs`, plus
-  an edit log for undo/redo. The current `TextDoc` (styled logical lines) becomes a view built
-  from the rope: an edit rebuilds only the affected lines' styles.
-- **Highlighting**: syntect parse state cached per line; after an edit, re-highlight from the
-  first changed line until the state matches the cached one again (usually a few lines).
-  Big jumps (pasting 10 MB) go to the `DocService` worker; plain text shows meanwhile.
-- **Editing logic** (caret movement, word boundaries, indentation) in `mao-docs::edit`, pure and
-  unit tested; shares word-boundary rules with `mao-input`.
-- **Save** on the `DocService` worker; the watcher ignores the change it caused (by mtime + hash).
-- **`mao-app`**: `DocPane` gets a caret, the dirty flag and key routing (keys go to the document
-  when it has focus, before terminal keybindings except global ones like `Ctrl+Shift+P`).
+- **Buffer** (`mao-docs::edit::Buffer`): a `Vec` of raw lines, each with its own ending
+  (`Lf`/`Crlf`/none for the last). No rope dependency: inserting or removing a line moves
+  pointers, which is cheap enough (measured below). The last empty line after a final newline is
+  a real line (the caret can go there).
+- **Edits** all go through one `splice(start, end, text)` primitive; undo records the removed and
+  inserted raw text (with real line endings), so undo restores bytes exactly. Groups: consecutive
+  typing (until a space after a word) or deleting; anything else is its own step. Dirty = the
+  current undo state differs from the saved one (`mark_saved_at` handles typing during a save).
+- **View**: the document's raw text (`Document::source`, with its `Encoding` and an `editable` flag)
+  becomes the editor; the shown `TextDoc` is built from it (tabs expanded, controls visible —
+  `text::clean_line`) and styled from the loaded highlighting. Positions map between raw and
+  shown text with `text::display_offset` / `raw_offset`. Each edit reports which lines changed
+  (`Splice`), and only those lines are restyled (`StyledText::restyle` keeps the colors around
+  the edit) and re-wrapped (`layout::layout_lines`); later rows just shift.
+- **Highlighting**: 120 ms after the last edit, the whole text goes to the `DocService` worker
+  (`DocService::highlight`, newest request per path wins) and comes back as a `Document` tagged
+  with the edit version; it is used only if the text hasn't changed since. Not above 4 MB (as
+  when loading). Simpler than incremental parse-state caching and never blocks typing.
+- **Save** on the worker (`DocService::save` → `DocEvent::Saved { version, result }`).
+- **`mao-app`**: key mapping in `on_edit_key` (before the viewer keys; global shortcuts like
+  `Ctrl+Shift+P` still work), timers through `about_to_wait` only while a highlight is pending,
+  close/quit guards. Testing hook: `MAO_DEBUG_TYPE` (see the terminal-emulation skill).
 
 ## Performance
 
-- Keystroke → frame < 5 ms in a 10 MB file (no full relayout: only the changed rows).
-- Memory: rope + per-line highlight state, ~1.5× file size on top of today's view.
-- Idle: 0% CPU, as today.
+- Keystroke → frame < 5 ms in a 10 MB file. **Measured: ~0.1 ms** (9 MB log, release, edit +
+  drawing every visible row; `typing_in_a_big_file`, ignored test).
+- Memory: the raw text again on top of today's view (~2× the file for text documents).
+- Idle: 0% CPU, as today (the highlight timer exists only for 120 ms after typing).
 
 ## Acceptance criteria
 
-- [ ] Edit and save `~/.ssh/config`; `git diff`-style byte check shows only the typed changes (CRLF file stays CRLF, UTF-16 stays UTF-16).
-- [ ] Undo/redo restores exact states, including after save.
-- [ ] Closing a dirty tab asks before discarding.
-- [ ] External change while dirty shows the bar; nothing is lost without a choice.
-- [ ] Typing in a 10 MB log stays under 5 ms per keystroke (release).
-- [ ] Images/binaries stay read-only.
+- [x] Edit and save `~/.ssh/config`; byte check shows only the typed changes (CRLF file stays CRLF, UTF-16 stays UTF-16). (Live: a CRLF config with a tab, saved with a new line → CRLF and tab kept, mode 600 kept; UTF-16 and mixed endings in unit tests.)
+- [x] Undo/redo restores exact states, including after save (unit tests).
+- [ ] Closing a dirty tab asks before discarding. (Implemented; not exercised live yet.)
+- [x] External change while dirty shows the warning; nothing is lost without a choice (unit tests).
+- [x] Typing in a 10 MB log stays under 5 ms per keystroke (release): ~0.1 ms.
+- [x] Images/binaries (and lossy or truncated text) stay read-only.
+- [ ] Find & replace.
 
 ## Open questions
 
-- Rope crate (`ropey` vs a simple gap buffer of lines): decide in the implementation, ADR if it adds a dependency.
+- None.

@@ -2,11 +2,11 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::Theme;
 use crate::highlight::Highlighter;
-use crate::model::{Content, Document, Kind, Line, TextDoc};
+use crate::model::{Content, Document, Kind, Line, Source, TextDoc};
 use crate::{image, markdown, text};
 
 /// Only this much of a text file is read (the rest is reported as truncated).
@@ -68,12 +68,10 @@ impl Loader {
             size,
             truncated: false,
             pending_highlight: false,
+            source: None,
+            edit_version: None,
         };
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+        let ext = extension(path);
 
         if RASTER.contains(&ext.as_str()) || ext == "svg" {
             let (kind, result) = if ext == "svg" {
@@ -102,7 +100,7 @@ impl Loader {
             }
         };
         let truncated = (bytes.len() as u64) < size;
-        let Some(source) = text::decode(&bytes) else {
+        let Some(decoded) = text::decode(&bytes) else {
             send(doc(
                 Kind::Binary,
                 Content::Message(format!(
@@ -112,31 +110,82 @@ impl Loader {
             ));
             return;
         };
-        let lines = text::lines(&source);
+        let source = Arc::new(Source {
+            editable: !truncated && !decoded.lossy,
+            encoding: decoded.encoding,
+            text: decoded.text,
+        });
+        self.text_document(path, size, truncated, source, None, send);
+    }
+
+    /// Highlights edited text (not read from disk): one document, tagged with
+    /// `version`, sent when done.
+    pub fn highlight_text(&self, path: &Path, source: Arc<Source>, version: u64) -> Document {
+        let size = source.text.len() as u64;
+        let mut out = None;
+        self.text_document(path, size, false, source, Some(version), &mut |d| {
+            if !d.pending_highlight {
+                out = Some(d);
+            }
+        });
+        out.unwrap_or_else(|| Document {
+            path: path.to_path_buf(),
+            kind: Kind::Text,
+            content: Content::Message(String::new()),
+            size,
+            truncated: false,
+            pending_highlight: false,
+            source: None,
+            edit_version: Some(version),
+        })
+    }
+
+    /// Builds the views of a text file. `version` set = a re-highlight of
+    /// edited text: no quick plain version first.
+    fn text_document(
+        &self,
+        path: &Path,
+        size: u64,
+        truncated: bool,
+        source: Arc<Source>,
+        version: Option<u64>,
+        send: &mut dyn FnMut(Document),
+    ) {
+        let ext = extension(path);
+        let doc = |kind, content, pending| Document {
+            path: path.to_path_buf(),
+            kind,
+            content,
+            size,
+            truncated,
+            pending_highlight: pending,
+            source: Some(source.clone()),
+            edit_version: version,
+        };
+        let text = source.text.as_str();
+        let lines = text::lines(text);
         let first = lines.first().map_or("", String::as_str);
 
-        let highlight = source.len() <= HIGHLIGHT_LIMIT;
-        let quick_first =
-            highlight && (self.highlighter.get().is_none() || source.len() > QUICK_LIMIT);
+        let highlight = text.len() <= HIGHLIGHT_LIMIT;
+        let quick_first = version.is_none()
+            && highlight
+            && (self.highlighter.get().is_none() || text.len() > QUICK_LIMIT);
 
         if MARKDOWN.contains(&ext.as_str()) {
             let markdown = |hl: Option<&Highlighter>, pending| {
-                let rendered = markdown::render(&source, &self.theme, hl);
+                let rendered = markdown::render(text, &self.theme, hl);
                 let source_doc = match hl.and_then(|h| Some((h, h.markdown()?))) {
                     Some((h, syntax)) => highlighted(h, syntax, &lines),
                     None => text::plain_doc(&lines),
                 };
-                Document {
-                    truncated,
-                    pending_highlight: pending,
-                    ..doc(
-                        Kind::Markdown,
-                        Content::Markdown {
-                            rendered,
-                            source: source_doc,
-                        },
-                    )
-                }
+                doc(
+                    Kind::Markdown,
+                    Content::Markdown {
+                        rendered,
+                        source: source_doc,
+                    },
+                    pending,
+                )
             };
             if quick_first {
                 send(markdown(None, true));
@@ -146,29 +195,36 @@ impl Loader {
         }
 
         if quick_first {
-            send(Document {
-                truncated,
-                pending_highlight: true,
-                ..doc(Kind::Text, Content::Text(text::plain_doc(&lines)))
-            });
+            send(doc(
+                Kind::Text,
+                Content::Text(text::plain_doc(&lines)),
+                true,
+            ));
         }
         let hl = self.hl();
-        let syntax = (source.len() <= HIGHLIGHT_LIMIT)
-            .then(|| hl.syntax_for(path, first))
-            .flatten();
+        let syntax = highlight.then(|| hl.syntax_for(path, first)).flatten();
         let Some(syntax) = syntax else {
-            send(Document {
-                truncated,
-                ..doc(Kind::Text, Content::Text(text::plain_doc(&lines)))
-            });
+            send(doc(
+                Kind::Text,
+                Content::Text(text::plain_doc(&lines)),
+                false,
+            ));
             return;
         };
         let kind = Kind::Code(syntax.name.clone());
-        send(Document {
-            truncated,
-            ..doc(kind, Content::Text(highlighted(hl, syntax, &lines)))
-        });
+        send(doc(
+            kind,
+            Content::Text(highlighted(hl, syntax, &lines)),
+            false,
+        ));
     }
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
 }
 
 fn highlighted(

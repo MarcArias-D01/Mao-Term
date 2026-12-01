@@ -1,6 +1,7 @@
 //! The document model the viewer draws: styled logical lines, or an image.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use unicode_width::UnicodeWidthChar;
 
@@ -78,6 +79,46 @@ impl StyledText {
     /// Display width in terminal cells.
     pub fn width(&self) -> usize {
         self.text.chars().map(char_width).sum()
+    }
+
+    /// `new` styled like `self` (the same line before an edit): the common
+    /// start and end keep their styles, inserted text takes the style before
+    /// it. Close enough until the real highlighting arrives.
+    pub fn restyle(&self, new: &str) -> StyledText {
+        let old = self.text.as_str();
+        let prefix = old
+            .char_indices()
+            .zip(new.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((i, c), _)| i + c.len_utf8());
+        let max_suffix = old.len().min(new.len()) - prefix;
+        let suffix = old
+            .chars()
+            .rev()
+            .zip(new.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .scan(0, |n, l| {
+                *n += l;
+                Some(*n)
+            })
+            .take_while(|n| *n <= max_suffix)
+            .last()
+            .unwrap_or(0);
+        let mut out = StyledText::default();
+        for (at, c) in new.char_indices() {
+            let style = if at < prefix {
+                self.style_at(at)
+            } else if at >= new.len() - suffix {
+                self.style_at(at + old.len() - new.len())
+            } else {
+                // Inserted: like the character before it.
+                self.style_at(prefix.saturating_sub(1))
+            };
+            out.push(c.encode_utf8(&mut [0; 4]), style);
+        }
+        out
     }
 }
 
@@ -171,6 +212,16 @@ pub enum Content {
     Message(String),
 }
 
+/// The file's text as stored (what editing works on), for text documents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub text: String,
+    pub encoding: crate::text::Encoding,
+    /// Saving it back would lose nothing: fully read and decoded without
+    /// replacement characters.
+    pub editable: bool,
+}
+
 /// A loaded document, delivered by [`crate::DocService`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -183,4 +234,33 @@ pub struct Document {
     pub truncated: bool,
     /// Syntax highlighting is still being computed (a highlighted version follows).
     pub pending_highlight: bool,
+    /// The raw text (text documents only).
+    pub source: Option<Arc<Source>>,
+    /// Set when this is a re-highlight of edited text (see
+    /// [`crate::DocService::highlight`]): the edit version it was made for.
+    pub edit_version: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restyle_keeps_styles_around_an_edit() {
+        let red = Style::fg([255, 0, 0]);
+        let blue = Style::fg([0, 0, 255]);
+        let mut t = StyledText::default();
+        t.push("let", red);
+        t.push(" x", Style::default());
+        t.push("=1", blue);
+        let n = t.restyle("let xy=1");
+        assert_eq!(n.text, "let xy=1");
+        assert_eq!(n.style_at(0), red);
+        assert_eq!(n.style_at(5), Style::default());
+        assert_eq!(n.style_at(6), blue);
+        let d = t.restyle("le=1");
+        assert_eq!(d.style_at(1), red);
+        assert_eq!(d.style_at(2), blue);
+        assert_eq!(StyledText::default().restyle("new").text, "new");
+    }
 }

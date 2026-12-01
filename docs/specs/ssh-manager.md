@@ -99,7 +99,7 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
 - [x] `ssh we<Tab>` completes `web1`; `ssh root@we<Tab>` → `root@web1`; `scp f web<Tab>` → `web1:`.
 - [x] Clicking a host opens a tab titled with its alias running `ssh <alias>`; after `exit` the local shell is back.
 - [x] Saving `~/.ssh/config` (in Mao-Term or elsewhere) updates the panel and completion within 1 s.
-- [ ] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable. (Creating + opening: done; editable: [document-editing](document-editing.md).)
+- [x] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable.
 - [x] *Connect to SSH Host…* connects; `Ctrl+Shift+4` toggles the panel.
 - [ ] Works on Windows (OpenSSH client) and Linux; idle CPU 0%.
 

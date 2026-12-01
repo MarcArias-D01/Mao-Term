@@ -56,8 +56,8 @@ pub enum UserEvent {
     Executables(Vec<String>),
     /// File explorer listings.
     Fs(mao_fs::FsEvent),
-    /// A document was loaded (or reloaded after a change on disk).
-    Doc(Arc<mao_docs::Document>),
+    /// A document was loaded, reloaded or re-highlighted, or a save finished.
+    Doc(mao_docs::DocEvent),
     /// A system sample (monitor and agents panels).
     Sys(Arc<mao_sysmon::Snapshot>),
     /// SSH hosts from `~/.ssh` (loaded at startup and on every change).
@@ -159,6 +159,9 @@ struct Win {
     mascot_due: Option<Instant>,
     mascot_enabled: bool,
     mascot_min: std::time::Duration,
+    /// Testing aid (`MAO_DEBUG_TYPE`): typed into the focused document once
+    /// it has loaded (`\n` = Enter, `{save}` = Ctrl+S).
+    debug_type: Option<String>,
 }
 
 pub struct App {
@@ -349,6 +352,7 @@ impl App {
             mascot_due: None,
             mascot_enabled: self.config.mascot.enabled,
             mascot_min: std::time::Duration::from_secs_f32(self.config.mascot.min_seconds.max(0.0)),
+            debug_type: std::env::var("MAO_DEBUG_TYPE").ok(),
         };
         win.new_tab(&self.config)?;
         tracing::debug!(ms = t.elapsed().as_millis(), "startup: shell spawned");
@@ -550,7 +554,10 @@ impl Win {
             | FileAction::Connect
             | FileAction::ConnectSplit
             | FileAction::CopySshCommand
-            | FileAction::EditSshConfig => {}
+            | FileAction::EditSshConfig
+            | FileAction::SaveAndClose
+            | FileAction::CloseWithoutSaving
+            | FileAction::QuitWithoutSaving => {}
         }
     }
 
@@ -828,7 +835,36 @@ impl Win {
                 self.renderer.remove_image(pane.id);
             }
         }
+        if let Some(keys) = self.debug_type.take() {
+            self.debug_type_into_focused(&keys);
+        }
         self.window.request_redraw();
+    }
+
+    /// `MAO_DEBUG_TYPE`: types into the focused document as if with the keyboard.
+    fn debug_type_into_focused(&mut self, keys: &str) {
+        use crate::docpane::EditCmd;
+        let Some(id) = self.ws.focused_id() else {
+            return;
+        };
+        let parts: Vec<&str> = keys.split("{save}").collect();
+        for (i, part) in parts.iter().enumerate() {
+            if let Some(doc) = self.ws.docs.get_mut(&id) {
+                doc.editing = true;
+                for (j, line) in part.split("\\n").enumerate() {
+                    if j > 0 {
+                        doc.edit(EditCmd::Newline);
+                    }
+                    for c in line.chars() {
+                        doc.edit(EditCmd::Type(c.to_string()));
+                    }
+                }
+            }
+            if i + 1 < parts.len() {
+                self.save_document(id);
+            }
+        }
+        self.update_title();
     }
 
     /// Keys while a document pane has focus. Returns `true` if handled.
@@ -862,6 +898,17 @@ impl Win {
             self.window.request_redraw();
             return true;
         }
+
+        // Editing (once the caret is placed with a click).
+        if doc.editing
+            && doc.editable_view()
+            && let Some(handled) = self.on_edit_key(config, event, id)
+        {
+            return handled;
+        }
+        let Some(doc) = self.ws.docs.get_mut(&id) else {
+            return false;
+        };
 
         match (&key, mods.ctrl, mods.shift, mods.alt) {
             (Key::Named(NamedKey::ArrowDown), false, _, false) if image => doc.pan.1 -= 40.0,
@@ -901,6 +948,152 @@ impl Win {
         }
         self.window.request_redraw();
         true
+    }
+
+    /// Keys while editing a document. `None` = not an editing key (the viewer
+    /// and the global shortcuts get it).
+    fn on_edit_key(&mut self, config: &Config, event: &KeyEvent, id: PaneId) -> Option<bool> {
+        use crate::docpane::EditCmd as E;
+        let mods = input::modifiers(self.modifiers);
+        let (ctrl, shift, alt) = (mods.ctrl, mods.shift, mods.alt);
+        let key = event.key_without_modifiers();
+        let cmd = match (&key, ctrl, alt) {
+            (Key::Named(NamedKey::ArrowLeft), c, false) => {
+                if c {
+                    E::WordLeft(shift)
+                } else {
+                    E::Left(shift)
+                }
+            }
+            (Key::Named(NamedKey::ArrowRight), c, false) => {
+                if c {
+                    E::WordRight(shift)
+                } else {
+                    E::Right(shift)
+                }
+            }
+            (Key::Named(NamedKey::ArrowUp), false, true) => E::MoveLinesUp,
+            (Key::Named(NamedKey::ArrowDown), false, true) => E::MoveLinesDown,
+            (Key::Named(NamedKey::ArrowUp), false, false) => E::Up(shift),
+            (Key::Named(NamedKey::ArrowDown), false, false) => E::Down(shift),
+            (Key::Named(NamedKey::Home), c, false) => {
+                if c {
+                    E::DocStart(shift)
+                } else {
+                    E::Home(shift)
+                }
+            }
+            (Key::Named(NamedKey::End), c, false) => {
+                if c {
+                    E::DocEnd(shift)
+                } else {
+                    E::End(shift)
+                }
+            }
+            (Key::Named(NamedKey::PageUp), false, false) => E::PageUp(shift),
+            (Key::Named(NamedKey::PageDown), false, false) => E::PageDown(shift),
+            (Key::Named(NamedKey::Enter), false, false) => E::Newline,
+            (Key::Named(NamedKey::Backspace), c, false) => {
+                if c {
+                    E::DeleteWordBack
+                } else {
+                    E::Backspace
+                }
+            }
+            (Key::Named(NamedKey::Delete), c, false) => {
+                if c {
+                    E::DeleteWordForward
+                } else {
+                    E::Delete
+                }
+            }
+            (Key::Named(NamedKey::Tab), false, false) => {
+                if shift {
+                    E::Outdent
+                } else {
+                    E::Indent
+                }
+            }
+            (Key::Named(NamedKey::Escape), false, false) => {
+                let doc = self.ws.docs.get_mut(&id)?;
+                if !doc.clear_selection() {
+                    // Leave editing: keys scroll again.
+                    doc.editing = false;
+                    doc.dirty = true;
+                }
+                self.window.request_redraw();
+                return Some(true);
+            }
+            (Key::Character(c), true, false) => match c.as_str() {
+                "z" if shift => E::Redo,
+                "z" => E::Undo,
+                "y" => E::Redo,
+                "a" => E::SelectAll,
+                "d" => E::DuplicateLines,
+                "x" => E::Cut,
+                "v" => E::Paste(self.clipboard.as_mut()?.get_text().ok()?),
+                "s" => {
+                    self.save_document(id);
+                    return Some(true);
+                }
+                _ => return None,
+            },
+            // Text: no modifier, or Ctrl+Alt (AltGr on Windows: `@`, `#`, `€`…).
+            _ => match event.text.as_deref() {
+                Some(t) if ctrl == alt && !t.chars().any(char::is_control) => E::Type(t.to_owned()),
+                _ => return None,
+            },
+        };
+        let doc = self.ws.docs.get_mut(&id)?;
+        if let Some(text) = doc.edit(cmd)
+            && let Some(clipboard) = self.clipboard.as_mut()
+        {
+            let _ = clipboard.set_text(text);
+        }
+        let _ = config;
+        self.update_title();
+        self.window.request_redraw();
+        Some(true)
+    }
+
+    /// Ctrl+S: writes the document in the background (`DocEvent::Saved`).
+    fn save_document(&mut self, id: PaneId) {
+        let (Some(doc), Some(service)) = (self.ws.docs.get_mut(&id), self.docs.as_ref()) else {
+            return;
+        };
+        if let Some((path, bytes, version)) = doc.save_request() {
+            service.save(&path, bytes, version);
+        }
+    }
+
+    /// Asks for highlighting of edited documents whose typing paused, and
+    /// returns when to check again (`None` = nothing pending).
+    fn docs_tick(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        if let Some(service) = self.docs.as_ref() {
+            for doc in self.ws.docs.values_mut() {
+                if let Some((path, source, version)) = doc.highlight_request(now) {
+                    service.highlight(&path, source, version);
+                }
+            }
+        }
+        self.ws
+            .docs
+            .values()
+            .filter_map(|d| d.highlight_due())
+            .min()
+    }
+
+    /// Quits, unless documents have unsaved edits: then asks first.
+    fn request_quit(&mut self) -> Flow {
+        let unsaved = self.ws.docs.values().filter(|d| d.is_modified()).count();
+        if unsaved == 0 {
+            return Flow::Quit;
+        }
+        let (w, h) = (self.layout.status.right(), self.layout.status.y);
+        self.context = Some(ContextMenu::quit_unsaved(w / 2.0 - 115.0, h / 3.0, unsaved));
+        self.window.request_redraw();
+        Flow::Continue
     }
 
     /// Document shortcuts that map to actions (Ctrl+F, Alt+Z, F5, F3, Ctrl+C).
@@ -1002,7 +1195,23 @@ impl Win {
         }
     }
 
+    /// Closes a pane, asking first if it is a document with unsaved edits.
     fn close_pane(&mut self, config: &Config, id: PaneId) -> Flow {
+        if let Some(doc) = self.ws.docs.get(&id).filter(|d| d.is_modified()) {
+            let r = doc.rect;
+            self.context = Some(ContextMenu::unsaved(
+                r.x + (r.w / 2.0 - 115.0).max(0.0),
+                r.y + r.h / 3.0,
+                id,
+            ));
+            self.ws.focus(id);
+            self.window.request_redraw();
+            return Flow::Continue;
+        }
+        self.close_pane_now(config, id)
+    }
+
+    fn close_pane_now(&mut self, config: &Config, id: PaneId) -> Flow {
         self.renderer.remove_grid(id);
         self.renderer.remove_grid(id | INPUT_GRID);
         if let Some(doc) = self.ws.docs.get(&id) {
@@ -1182,7 +1391,12 @@ impl Win {
                 }
             }
             Action::Paste => {
-                if let Some(pane) = self.ws.focused_pane() {
+                if let Some(doc) = self.ws.focused_doc_mut().filter(|d| d.editing) {
+                    if let Some(text) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+                        doc.edit(crate::docpane::EditCmd::Paste(text));
+                        self.update_title();
+                    }
+                } else if let Some(pane) = self.ws.focused_pane() {
                     pane.paste(self.clipboard.as_mut());
                 }
             }
@@ -1272,7 +1486,7 @@ impl Win {
                     self.window.request_redraw();
                 }
             }
-            Action::Quit => return Flow::Quit,
+            Action::Quit => return self.request_quit(),
         }
         Flow::Continue
     }
@@ -1299,6 +1513,13 @@ impl Win {
             Action::ToggleWordWrap => doc.toggle_wrap(),
             Action::FindInDocument => doc.start_search(),
             Action::ReloadDocument => {
+                // Unsaved edits are only thrown away to resolve a conflict.
+                if doc.conflict {
+                    doc.discard_edits();
+                } else if doc.is_modified() {
+                    self.window.request_redraw();
+                    return;
+                }
                 if let Some(service) = self.docs.as_ref() {
                     service.reload(&doc.path);
                 }
@@ -2109,6 +2330,20 @@ impl Win {
                         }
                     }
                     FileAction::EditSshConfig => self.open_document(config, &menu.target, true),
+                    FileAction::SaveAndClose => {
+                        if let Some(id) = menu.pane {
+                            if let Some(doc) = self.ws.docs.get_mut(&id) {
+                                doc.close_when_saved = true;
+                            }
+                            self.save_document(id);
+                        }
+                    }
+                    FileAction::CloseWithoutSaving => {
+                        if let Some(id) = menu.pane {
+                            return self.close_pane_now(config, id);
+                        }
+                    }
+                    FileAction::QuitWithoutSaving => return Flow::Quit,
                     _ => self.file_action(config, action, &menu.target),
                 }
             }
@@ -2172,7 +2407,7 @@ impl Win {
                 chrome::WindowButton::Maximize => {
                     self.window.set_maximized(!self.window.is_maximized());
                 }
-                chrome::WindowButton::Close => return Flow::Quit,
+                chrome::WindowButton::Close => return self.request_quit(),
             },
             (Hit::TitleBar, MouseButton::Left) => {
                 let now = Instant::now();
@@ -2940,7 +3175,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let Some(w) = self.win.as_mut() else {
             return;
         };
@@ -2959,7 +3194,30 @@ impl ApplicationHandler<UserEvent> for App {
                 w.sidebar.files.on_event(event);
                 w.window.request_redraw();
             }
-            UserEvent::Doc(doc) => w.on_document(doc),
+            UserEvent::Doc(mao_docs::DocEvent::Loaded(doc)) => w.on_document(doc),
+            UserEvent::Doc(mao_docs::DocEvent::Saved {
+                path,
+                version,
+                result,
+            }) => {
+                let mut close = Vec::new();
+                for pane in w.ws.docs.values_mut() {
+                    if pane.path == path {
+                        pane.on_saved(version, result.clone());
+                        if pane.close_when_saved && !pane.is_modified() {
+                            close.push(pane.id);
+                        }
+                    }
+                }
+                for id in close {
+                    if w.close_pane_now(&self.config, id) == Flow::Quit {
+                        event_loop.exit();
+                        return;
+                    }
+                }
+                w.update_title();
+                w.window.request_redraw();
+            }
             UserEvent::Sys(snap) => w.on_sample(snap),
             UserEvent::Ssh(hosts) => {
                 tracing::debug!(count = hosts.len(), "SSH hosts loaded");
@@ -2988,7 +3246,8 @@ impl ApplicationHandler<UserEvent> for App {
         let wake = self.win.as_mut().and_then(|w| {
             let mascot = w.mascot_tick();
             let pending = w.pending_tick();
-            mascot.into_iter().chain(pending).min()
+            let docs = w.docs_tick();
+            mascot.into_iter().chain(pending).chain(docs).min()
         });
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -3003,7 +3262,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         let flow = match event {
-            WindowEvent::CloseRequested => Flow::Quit,
+            WindowEvent::CloseRequested => w.request_quit(),
             WindowEvent::Resized(size) => {
                 w.renderer.resize(size.width, size.height);
                 w.relayout(config.terminal.padding);

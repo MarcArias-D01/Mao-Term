@@ -246,6 +246,10 @@ pub enum FileAction {
     ConnectSplit,
     CopySshCommand,
     EditSshConfig,
+    /// A document with unsaved edits (`ContextMenu::unsaved`).
+    SaveAndClose,
+    CloseWithoutSaving,
+    QuitWithoutSaving,
 }
 
 impl FileAction {
@@ -261,6 +265,9 @@ impl FileAction {
             Self::ConnectSplit => "Connect in Split Right",
             Self::CopySshCommand => "Copy ssh Command",
             Self::EditSshConfig => "Edit in SSH Config",
+            Self::SaveAndClose => "Save and Close",
+            Self::CloseWithoutSaving => "Close Without Saving",
+            Self::QuitWithoutSaving => "Quit Without Saving",
             Self::Open => "Open",
             Self::OpenExternally => "Open with Default App",
             Self::Cd => "cd Here",
@@ -348,6 +355,10 @@ impl ContextMenu {
     pub fn label(&self, action: FileAction) -> String {
         match (action, &self.process) {
             (FileAction::ConfirmKill, Some((pid, name))) => format!("Kill {name} (pid {pid})"),
+            (FileAction::QuitWithoutSaving, Some((n, _))) => match n {
+                1 => "Quit Without Saving 1 File".to_owned(),
+                n => format!("Quit Without Saving {n} Files"),
+            },
             _ => action.label().to_owned(),
         }
     }
@@ -379,6 +390,35 @@ impl ContextMenu {
             target,
             items,
             process: None,
+            sessions: None,
+            pane: None,
+            ssh: None,
+        }
+    }
+
+    /// Closing document pane `pane` with unsaved edits.
+    pub fn unsaved(x: f32, y: f32, pane: PaneId) -> Self {
+        use FileAction::*;
+        Self {
+            x,
+            y,
+            target: std::path::PathBuf::new(),
+            items: vec![SaveAndClose, CloseWithoutSaving, Cancel],
+            process: None,
+            sessions: None,
+            pane: Some(pane),
+            ssh: None,
+        }
+    }
+
+    /// Quitting with `count` documents not saved.
+    pub fn quit_unsaved(x: f32, y: f32, count: usize) -> Self {
+        Self {
+            x,
+            y,
+            target: std::path::PathBuf::new(),
+            items: vec![FileAction::QuitWithoutSaving, FileAction::Cancel],
+            process: Some((count as u32, String::new())),
             sessions: None,
             pane: None,
             ssh: None,
@@ -1435,6 +1475,15 @@ fn draw_docs(ui: &mut UiFrame, s: &DrawState<'_>) {
                 size,
                 c.dim,
                 Align::Right,
+            ));
+        } else if let Some(alert) = doc.alert() {
+            ui.texts.push(text(
+                key(1),
+                alert,
+                Rect::new(info_x, h.y, info_w, h.h),
+                size,
+                c.warn,
+                Align::Left,
             ));
         } else {
             ui.texts.push(text(
