@@ -62,6 +62,8 @@ pub enum UserEvent {
     Sys(Arc<mao_sysmon::Snapshot>),
     /// SSH hosts from `~/.ssh` (loaded at startup and on every change).
     Ssh(Vec<mao_ssh::Host>),
+    /// From the data channel to a server (`host` as typed after `ssh`).
+    Remote(String, mao_remote::Event),
 }
 
 /// A tree entry being dragged (to drop its path on a terminal).
@@ -150,6 +152,10 @@ struct Win {
     /// Keeps the SSH hosts fresh (`~/.ssh` watcher); `None` without a home dir.
     ssh: Option<mao_ssh::HostService>,
     detectors: Arc<Vec<mao_agents::Detector>>,
+    /// Agents found on this PC (merged with the servers' for the panel).
+    local_agents: Vec<crate::sidebar::AgentEntry>,
+    /// Data channels to the servers panes are connected to.
+    remotes: crate::remote::Remotes,
     /// Clickable geometry of the sidebar panels (last frame).
     panel_hits: crate::panels::PanelHits,
     /// Maō, the mascot, and where he was drawn last frame.
@@ -346,6 +352,8 @@ impl App {
                 })
             }),
             detectors: Arc::new(detectors(&self.config)),
+            local_agents: Vec::new(),
+            remotes: crate::remote::Remotes::default(),
             panel_hits: crate::panels::PanelHits::default(),
             mascot: crate::mascot::Mascot::default(),
             mascot_place: None,
@@ -423,6 +431,25 @@ impl Win {
             self.sidebar.files.deactivate();
             return;
         }
+        // The focused pane is on a server: show the server's files.
+        let remote = self.ws.focused_pane().and_then(|p| p.remote.clone());
+        self.sidebar
+            .files
+            .switch_machine(remote.as_ref().map(|r| r.host.clone()));
+        if let Some(r) = remote {
+            self.sidebar.files.remote_note =
+                crate::remote::state_label(&r.host, self.remotes.state(&r.host));
+            let root = r
+                .cwd
+                .or_else(|| self.remotes.home(&r.host).map(str::to_owned));
+            if let Some(root) = root {
+                self.sidebar
+                    .files
+                    .set_remote_root(std::path::Path::new(&root));
+            }
+            self.feed_remote_tree();
+            return;
+        }
         let root = self.current_cwd().or_else(|| {
             std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
         });
@@ -455,9 +482,15 @@ impl Win {
             return;
         };
         // Relative to the shell's folder when inside it: shorter and what you'd type.
-        let shown = pane
-            .cwd
-            .as_deref()
+        let remote_cwd = pane
+            .remote
+            .as_ref()
+            .map(|r| r.cwd.as_deref().map(std::path::Path::new));
+        let base = match remote_cwd {
+            Some(cwd) => cwd,
+            None => pane.cwd.as_deref(),
+        };
+        let shown = base
             .and_then(|cwd| path.strip_prefix(cwd).ok())
             .filter(|rel| !rel.as_os_str().is_empty())
             .unwrap_or(path);
@@ -486,11 +519,16 @@ impl Win {
         let Some(pane) = self.ws.panes.get(&id) else {
             return;
         };
+        let line = format!("cd {}", pane.quoting().quote(&dir.display().to_string()));
         if !pane.editor_active(config.input.editor) {
+            // A server without prompt marks: its shell reads the keys itself.
+            if pane.remote.is_some() {
+                pane.terminal.write(format!("{line}\r").into_bytes());
+                return;
+            }
             tracing::info!("not at a prompt; not running cd");
             return;
         }
-        let line = format!("cd {}", pane.quoting().quote(&dir.display().to_string()));
         self.submit(id, &line);
     }
 
@@ -504,6 +542,7 @@ impl Win {
                 .map_or_else(|| path.display().to_string(), |p| p.display().to_string())
         };
         match action {
+            FileAction::Open if self.sidebar.files.machine.is_some() => self.open_remote_file(path),
             FileAction::Open => self.open_document(config, path, true),
             FileAction::OpenExternally => {
                 if let Err(e) = mao_fs::open_with_default_app(path) {
@@ -2062,19 +2101,233 @@ impl Win {
                     }
                 }
             }
-            let entries = mao_agents::detect(procs, &self.detectors)
+            self.local_agents = mao_agents::detect(procs, &self.detectors)
                 .into_iter()
                 .map(|agent| {
                     let pane = agent.ancestors.iter().find_map(|a| shells.get(a).copied());
-                    crate::sidebar::AgentEntry { agent, pane }
+                    crate::sidebar::AgentEntry {
+                        agent,
+                        pane,
+                        machine: None,
+                    }
                 })
                 .collect();
-            self.sidebar.agents.set(entries);
+            self.refresh_agents();
         }
         self.sidebar.monitor.snap = Some(snap);
         if self.sidebar.visible {
             self.window.request_redraw();
         }
+    }
+
+    /// Servers panes are connected to, in tab order, without repeats.
+    fn connected_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = Vec::new();
+        for tab in &self.ws.tabs {
+            for id in tab.tree.panes() {
+                if let Some(r) = self.ws.panes.get(&id).and_then(|p| p.remote.as_ref())
+                    && !hosts.contains(&r.host)
+                {
+                    hosts.push(r.host.clone());
+                }
+            }
+        }
+        hosts
+    }
+
+    /// The first pane connected to `host`, with its tab.
+    fn pane_on(&self, host: &str) -> Option<(PaneId, usize)> {
+        self.ws.tabs.iter().enumerate().find_map(|(t, tab)| {
+            tab.tree
+                .panes()
+                .into_iter()
+                .find(|id| {
+                    self.ws
+                        .panes
+                        .get(id)
+                        .and_then(|p| p.remote.as_ref())
+                        .is_some_and(|r| r.host == host)
+                })
+                .map(|id| (id, t))
+        })
+    }
+
+    /// The agents panel: this PC's agents, then each connected server's.
+    fn refresh_agents(&mut self) {
+        let mut entries = self.local_agents.clone();
+        for host in self.connected_hosts() {
+            let Some(procs) = self.remotes.processes(&host) else {
+                continue;
+            };
+            let pane = self.pane_on(&host);
+            entries.extend(
+                mao_agents::detect(&procs, &self.detectors)
+                    .into_iter()
+                    .map(|agent| crate::sidebar::AgentEntry {
+                        agent,
+                        pane,
+                        machine: Some(host.clone()),
+                    }),
+            );
+        }
+        self.sidebar.agents.set(entries);
+    }
+
+    /// The monitor's machine chips and the chosen server's sample/state.
+    fn refresh_monitor(&mut self) {
+        let hosts = self.connected_hosts();
+        let focused = self
+            .ws
+            .focused_pane()
+            .and_then(|p| p.remote.as_ref())
+            .map(|r| r.host.clone());
+        let monitor = &mut self.sidebar.monitor;
+        if monitor.followed != focused {
+            monitor.followed.clone_from(&focused);
+            monitor.machine = focused;
+            monitor.selected = None;
+            monitor.scroll = 0.0;
+        }
+        if monitor.machine.as_ref().is_some_and(|m| !hosts.contains(m)) {
+            monitor.machine = None;
+        }
+        monitor.machines = hosts;
+        match monitor.machine.clone() {
+            Some(host) => {
+                monitor.remote_snap = self.remotes.snapshot(&host).map(Arc::new);
+                monitor.remote_state = crate::remote::state_label(&host, self.remotes.state(&host));
+            }
+            None => {
+                monitor.remote_snap = None;
+                monitor.remote_state = None;
+            }
+        }
+    }
+
+    /// Gives the server tree the listings it is waiting for (asking the
+    /// channel for the missing ones).
+    fn feed_remote_tree(&mut self) {
+        let Some(host) = self.sidebar.files.machine.clone() else {
+            return;
+        };
+        let files = &mut self.sidebar.files;
+        for dir in files.relist.drain(..) {
+            self.remotes.forget_listing(&host, &dir.to_string_lossy());
+        }
+        for dir in files.tree.visible_dirs() {
+            if !files.tree.needs_listing(&dir) {
+                continue;
+            }
+            let path = dir.to_string_lossy().into_owned();
+            match self.remotes.listing(&host, &path) {
+                Some(Ok(entries)) => {
+                    let mut entries: Vec<mao_fs::Entry> = entries
+                        .iter()
+                        .map(|e| mao_fs::Entry {
+                            name: e.name.clone(),
+                            path: std::path::PathBuf::from(remote_join(&path, &e.name)),
+                            is_dir: e.is_dir,
+                        })
+                        .collect();
+                    entries.sort_by(|a, b| {
+                        b.is_dir
+                            .cmp(&a.is_dir)
+                            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    });
+                    files.tree.on_listed(&dir, entries);
+                }
+                Some(Err(e)) => files.tree.on_failed(&dir, e.clone()),
+                None => {}
+            }
+        }
+    }
+
+    /// Reads a server file for the viewer (opened read-only when it arrives).
+    fn open_remote_file(&mut self, path: &std::path::Path) {
+        if let Some(host) = self.sidebar.files.machine.clone() {
+            self.remotes
+                .read(&host, &path.to_string_lossy(), REMOTE_FILE_LIMIT);
+        }
+    }
+
+    /// Files a server sent: saved to a cache folder and shown read-only.
+    fn open_remote_reads(&mut self, config: &Config, host: &str) {
+        for (path, data) in self.remotes.take_reads(host) {
+            let bytes = match data {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!("cannot read {host}:{path}: {e}");
+                    continue;
+                }
+            };
+            let cache = remote_cache_path(host, &path);
+            let written = cache
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&cache, &bytes));
+            if let Err(e) = written {
+                tracing::warn!("cannot cache {host}:{path}: {e}");
+                continue;
+            }
+            self.open_document(config, &cache, false);
+            for doc in self.ws.docs.values_mut() {
+                if doc.path == cache {
+                    doc.remote = Some(format!("{host}:{path}"));
+                }
+            }
+            self.sidebar.files.focused = true;
+        }
+    }
+
+    /// What the panels on screen need from the servers.
+    fn remote_needs(&self) -> crate::remote::Needs {
+        let mut needs = crate::remote::Needs::default();
+        if !self.sidebar.visible {
+            return needs;
+        }
+        let hosts = self.connected_hosts();
+        match self.sidebar.panel {
+            Panel::Monitor => {
+                if let Some(host) = self.sidebar.monitor.machine.clone()
+                    && hosts.contains(&host)
+                {
+                    needs.ps.push(host.clone());
+                    needs.sys = Some(host);
+                }
+            }
+            Panel::Agents => needs.ps = hosts,
+            Panel::Files => {
+                needs.files = self
+                    .ws
+                    .focused_pane()
+                    .and_then(|p| p.remote.as_ref())
+                    .map(|r| r.host.clone());
+            }
+            Panel::Ssh => {}
+        }
+        needs
+    }
+
+    /// Keeps the channels in step with the panels; returns when to call again.
+    fn remote_tick(&mut self) -> Option<Instant> {
+        if self.sidebar.visible && self.sidebar.panel == Panel::Monitor {
+            self.refresh_monitor();
+        }
+        let needs = self.remote_needs();
+        let proxy = self.proxy.clone();
+        let on = move |host: String, event: mao_remote::Event| {
+            let _ = proxy.send_event(UserEvent::Remote(host, event));
+        };
+        let wake = self.remotes.sync(&needs, Instant::now(), &on);
+        // The chips follow the panes' connections.
+        if self.sidebar.visible && self.sidebar.panel == Panel::Monitor {
+            let before = self.sidebar.monitor.machines.clone();
+            self.refresh_monitor();
+            if self.sidebar.monitor.machines != before {
+                self.window.request_redraw();
+            }
+        }
+        wake
     }
 
     /// Focuses a pane wherever it is.
@@ -2125,7 +2378,8 @@ impl Win {
             | Hit::SettingsControl(_)
             | Hit::SidebarRow(_)
             | Hit::Mascot
-            | Hit::SshEditConfig => CursorIcon::Pointer,
+            | Hit::SshEditConfig
+            | Hit::MonitorMachine(_) => CursorIcon::Pointer,
             Hit::Settings | Hit::SettingsRow(_) => CursorIcon::Default,
             Hit::None | Hit::Palette | Hit::Sidebar | Hit::Context => CursorIcon::Default,
         };
@@ -2227,6 +2481,10 @@ impl Win {
                 } else if button == MouseButton::Left {
                     match self.sidebar.files.click(&drag.path, drag.is_dir) {
                         // A single click previews files; the tree keeps focus.
+                        RowAction::None if !drag.is_dir && self.sidebar.files.machine.is_some() => {
+                            self.open_remote_file(&drag.path);
+                            self.sidebar.files.focused = true;
+                        }
                         RowAction::None if !drag.is_dir => {
                             self.open_document(config, &drag.path, false);
                             self.sidebar.files.focused = true;
@@ -2534,13 +2792,25 @@ impl Win {
                         ));
                     } else if let Some((pane, _)) = entry.pane {
                         self.go_to_pane(pane);
-                    } else if let Some(cwd) = &entry.agent.cwd {
+                    } else if let Some(cwd) =
+                        entry.agent.cwd.as_ref().filter(|_| entry.machine.is_none())
+                    {
                         self.open_tab_in(config, cwd);
                     }
                     self.window.request_redraw();
                 }
             }
             (Hit::SshEditConfig, MouseButton::Left) => self.edit_ssh_config(config),
+            (Hit::MonitorMachine(i), MouseButton::Left) => {
+                let monitor = &mut self.sidebar.monitor;
+                monitor.machine = i
+                    .checked_sub(1)
+                    .and_then(|k| monitor.machines.get(k).cloned());
+                monitor.selected = None;
+                monitor.scroll = 0.0;
+                self.refresh_monitor();
+                self.window.request_redraw();
+            }
             (Hit::MonitorSort(sort), MouseButton::Left) => {
                 self.sidebar.monitor.sort = sort;
                 self.window.request_redraw();
@@ -2551,17 +2821,17 @@ impl Win {
                     let name = self
                         .sidebar
                         .monitor
-                        .snap
-                        .as_ref()
+                        .shown()
                         .and_then(|s| s.processes.as_ref())
                         .and_then(|ps| ps.iter().find(|p| p.pid == pid))
                         .map_or_else(|| "process".to_owned(), |p| p.name.clone());
-                    self.context = Some(ContextMenu::process(
-                        self.cursor.x as f32,
-                        self.cursor.y as f32,
-                        pid,
-                        name,
-                    ));
+                    let mut menu =
+                        ContextMenu::process(self.cursor.x as f32, self.cursor.y as f32, pid, name);
+                    // A server's process: killing it here would hit a local pid.
+                    if self.sidebar.monitor.machine.is_some() {
+                        menu.items.retain(|a| *a == FileAction::CopyPid);
+                    }
+                    self.context = Some(menu);
                 }
                 self.window.request_redraw();
             }
@@ -2571,12 +2841,12 @@ impl Win {
                     self.sidebar.files.focused = true;
                     self.sidebar.files.selected = Some(path.clone());
                     if button == MouseButton::Right {
-                        self.context = Some(ContextMenu::new(
-                            self.cursor.x as f32,
-                            self.cursor.y as f32,
-                            path,
-                            is_dir,
-                        ));
+                        let (x, y) = (self.cursor.x as f32, self.cursor.y as f32);
+                        self.context = Some(if self.sidebar.files.machine.is_some() {
+                            ContextMenu::remote_entry(x, y, path, is_dir)
+                        } else {
+                            ContextMenu::new(x, y, path, is_dir)
+                        });
                     } else {
                         // Resolved on release: a click, or a drag onto a terminal.
                         self.tree_drag = Some(TreeDrag {
@@ -3250,6 +3520,17 @@ impl ApplicationHandler<UserEvent> for App {
                 w.window.request_redraw();
             }
             UserEvent::Sys(snap) => w.on_sample(snap),
+            UserEvent::Remote(host, event) => {
+                if w.remotes.on_event(&host, event, Instant::now()) {
+                    w.refresh_monitor();
+                    w.refresh_agents();
+                    w.feed_remote_tree();
+                    w.open_remote_reads(&self.config, &host);
+                    if w.sidebar.visible {
+                        w.window.request_redraw();
+                    }
+                }
+            }
             UserEvent::Ssh(hosts) => {
                 tracing::debug!(count = hosts.len(), "SSH hosts loaded");
                 w.engine.set_ssh_hosts(
@@ -3278,7 +3559,13 @@ impl ApplicationHandler<UserEvent> for App {
             let mascot = w.mascot_tick();
             let pending = w.pending_tick();
             let docs = w.docs_tick();
-            mascot.into_iter().chain(pending).chain(docs).min()
+            let remote = w.remote_tick();
+            mascot
+                .into_iter()
+                .chain(pending)
+                .chain(docs)
+                .chain(remote)
+                .min()
         });
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -3508,6 +3795,38 @@ fn theme_with_overrides(
 }
 
 /// Spawns the configured shell, forwarding its events to the UI thread.
+/// Server files bigger than this are shown cut (like local ones over the limit).
+const REMOTE_FILE_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// `dir/name` with `/` (server paths are POSIX whatever runs here).
+fn remote_join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// Where a server file read for the viewer is kept: the temp folder,
+/// `mao-term-remote/<host>/<path>` (path made safe as one relative path).
+fn remote_cache_path(host: &str, path: &str) -> PathBuf {
+    let safe = |s: &str| -> String {
+        s.chars()
+            .map(|c| match c {
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+                c => c,
+            })
+            .collect()
+    };
+    let mut out = std::env::temp_dir()
+        .join("mao-term-remote")
+        .join(safe(host));
+    for part in path.split('/').filter(|p| !p.is_empty() && *p != "..") {
+        out.push(safe(part));
+    }
+    out
+}
+
 fn spawn_terminal(
     config: &Config,
     grid: GridSize,
@@ -3663,7 +3982,16 @@ fn to_cursor(c: mao_terminal::CursorView) -> mao_render::Cursor {
 
 #[cfg(test)]
 mod tests {
-    use super::rows_in_use;
+    use super::{remote_cache_path, remote_join, rows_in_use};
+
+    #[test]
+    fn server_paths() {
+        assert_eq!(remote_join("/home/me", "app"), "/home/me/app");
+        assert_eq!(remote_join("/", "etc"), "/etc");
+        let p = remote_cache_path("web1", "/etc/../nginx/a:b.conf");
+        let base = std::env::temp_dir().join("mao-term-remote").join("web1");
+        assert_eq!(p, base.join("etc").join("nginx").join("a_b.conf"));
+    }
 
     #[test]
     fn output_rows_follow_the_cursor() {

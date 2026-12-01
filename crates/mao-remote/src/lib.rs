@@ -80,8 +80,16 @@ pub struct Channel {
 impl Channel {
     /// Connects to `host` (an alias from `~/.ssh/config` works) with the
     /// system's `ssh`, never prompting: keys or an agent are needed.
-    pub fn ssh(host: &str, on: impl Fn(Event) + Send + 'static) -> std::io::Result<Self> {
+    /// `config` replaces `~/.ssh/config` (`ssh -F`, for tests).
+    pub fn ssh(
+        host: &str,
+        config: Option<&std::path::Path>,
+        on: impl Fn(Event) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let mut cmd = Command::new("ssh");
+        if let Some(file) = config {
+            cmd.arg("-F").arg(file);
+        }
         cmd.args([
             "-T",
             "-o",
@@ -304,6 +312,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub dir")).unwrap();
         std::fs::write(dir.join(".hidden"), "x").unwrap();
         std::fs::write(dir.join("@@mao-end 1 0"), "tricky name").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("broken")).unwrap();
         ch.request(Request::List(dir.display().to_string()))
             .unwrap();
         let (_, ok, body) = reply(&rx);
@@ -314,11 +324,13 @@ mod tests {
             .iter()
             .map(|e| (e.name.as_str(), e.is_dir))
             .collect();
+        // A broken symlink is listed (as a file) and doesn't fail the folder.
         assert_eq!(
             names,
             [
                 (".hidden", false),
                 ("@@mao-end 1 0", false),
+                ("broken", false),
                 ("sub dir", true)
             ]
         );

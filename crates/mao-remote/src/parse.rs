@@ -289,10 +289,16 @@ impl Metrics {
     }
 }
 
-/// Parses a `ps` reply. `cores` turns `ps`'s per-core CPU % into a share of
-/// the whole machine (as the local monitor shows it).
+/// Parses a `ps` reply. The server's core count (in the reply, else `cores`)
+/// turns `ps`'s per-core CPU % into a share of the whole machine, as the
+/// local monitor shows it.
 pub fn processes(body: &str, cores: usize) -> Vec<ProcInfo> {
     let s = sections(body);
+    let cores = s
+        .get("ncpu")
+        .and_then(|l| l.first())
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .unwrap_or(cores);
     let mut cwds: HashMap<u32, PathBuf> = HashMap::new();
     for line in s.get("cwd").into_iter().flatten() {
         // `lrwxrwxrwx 1 me me 0 Dec  1 08:00 /proc/1234/cwd -> /home/me/app`
@@ -420,13 +426,15 @@ web1
     #[test]
     fn parses_processes_and_their_folders() {
         let body = "\
+##ncpu
+2
 ##ps
     1     0  0.0  1000 9999 systemd /sbin/init splash
  4242  4000 50.0 20480   60 node node /usr/bin/claude --resume
 ##cwd
 lrwxrwxrwx 1 me me 0 Dec  1 08:00 /proc/4242/cwd -> /home/me/my app
 ";
-        let p = processes(body, 2);
+        let p = processes(body, 1);
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].parent, None);
         let claude = &p[1];

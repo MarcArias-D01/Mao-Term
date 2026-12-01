@@ -1,6 +1,6 @@
 # Spec: Remote sessions (SSH)
 
-- **Status:** In progress (detection and labels done)
+- **Status:** In progress (detection, labels, files, monitor, agents done; remote integration and multiplexing pending)
 - **Milestone:** Post-M7 (after [ssh-manager](ssh-manager.md))
 - **Crates:** `mao-remote` (new), `mao-terminal`, `mao-sysmon`, `mao-agents`, `mao-fs`, `mao-app`
 - **Related:** [ssh-manager](ssh-manager.md), [shell-integration](shell-integration.md), [file-tree](file-tree.md), [system-monitor](system-monitor.md), [agents-panel](agents-panel.md), [ADR 0009](../decisions/0009-remote-data-channel.md)
@@ -28,7 +28,8 @@ always labeled so you know which machine you are looking at.
 - **Remote cwd**: followed when the remote shell reports it (OSC 7 with the server's hostname),
   which needs Mao-Term's integration on the server: one-click *Install integration on <host>*.
 - **System monitor**: a host switcher at the top — *This PC* | *web1* | … (one per connected
-  server). Linux servers: CPU, memory, swap, load, disks, top processes.
+  server); it follows the focused pane's machine when that changes. Linux servers: CPU, memory,
+  swap, network, disks, uptime, OS, top processes (no kill on a server's process).
 - **Agents panel**: grouped by machine — *This PC*, then one group per connected server — using
   the same detectors on the server's process list.
 - **Labels everywhere**: a host chip (`⇄ web1`, accent color) in the tab, the pane's input-box
@@ -101,8 +102,15 @@ always labeled so you know which machine you are looking at.
 - **`mao-sysmon`/`mao-agents`**: parsing of `/proc` text and `ps` output as pure functions over
   strings (shared with the local Linux sampler where possible) → same `Snapshot`/`Agent` types
   tagged with a `Machine` (local | host).
-- **`mao-fs`**: the tree gets a `Source` trait (local fs | remote channel); remote listing has no
-  watcher (refresh on expand and on `F5`).
+- **`mao-fs`**: the same `Tree` (pure state) holds a server's folders: `Files` keeps one tree per
+  machine and swaps them with the focused pane; listings come from the channel
+  (`Tree::needs_listing`), no watcher (a folder is listed again when re-opened). Server files open
+  from a copy in `<temp>/mao-term-remote/<host>/…`, read-only (`DocPane::remote`).
+- **App** (`remote.rs`): `Remotes` = one channel per host; `sync(needs)` opens what the panels on
+  screen need, samples every 2 s, closes after 30 s unused; timers only while needed.
+- **Agent script**: `ps` replies carry the core count, so CPU % is a share of the whole server
+  even when only the agents panel asks. `ls` fails only for an unreadable folder (a broken
+  symlink inside is just an entry).
 
 ## Performance
 
@@ -115,10 +123,10 @@ always labeled so you know which machine you are looking at.
 ## Acceptance criteria
 
 - [x] `ssh web1` in a pane shows the host chip in the tab within 2 s; `exit` removes it. (Tab, input box and status bar; simulated server OSC 7 live, `ssh` lifecycle in unit tests.)
-- [ ] With that pane focused, the file tree lists the server's home; expanding folders and opening a text file work.
+- [x] With that pane focused, the file tree lists the server's home; expanding folders and opening a text file work. (Listing verified live against a local test `sshd`; opening a file and `cd` on double click implemented, not clicked live.)
 - [ ] After *Install integration*, `cd /var/log` on the server moves the tree there; *Uninstall* restores the rc file byte for byte.
-- [ ] The monitor switcher shows *This PC* and *web1*; web1's CPU/memory match `top` on the server within a few %.
-- [ ] An agent (e.g. Claude Code) running on the server appears under *web1* in the agents panel.
+- [x] The monitor switcher shows *This PC* and *web1*; web1's CPU/memory match `top` on the server within a few %. (Live against a local test `sshd`: same numbers as the local monitor of that machine.)
+- [x] An agent (e.g. Claude Code) running on the server appears under *web1* in the agents panel.
 - [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
 - [ ] Linux client: no second password/2FA prompt for connections opened from Mao-Term.
 - [ ] Windows client with key auth: works; password-only server: clear *Needs key-based login* message.

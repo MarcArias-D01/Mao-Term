@@ -1,6 +1,7 @@
 //! Sidebar state: which panel is shown and the file explorer.
 //! See `docs/specs/file-tree.md` and `docs/specs/workspace-layout.md`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -155,8 +156,11 @@ impl SshView {
 #[derive(Debug, Clone)]
 pub struct AgentEntry {
     pub agent: mao_agents::Agent,
-    /// The Mao-Term pane (and its tab index) running it.
+    /// The Mao-Term pane (and its tab index) running it (for a server: the
+    /// pane connected to it).
     pub pane: Option<(mao_ui::PaneId, usize)>,
+    /// The server it runs on (`None` = this PC).
+    pub machine: Option<String>,
 }
 
 /// A line of the agents list.
@@ -171,8 +175,8 @@ pub enum AgentRow {
 #[derive(Debug, Default)]
 pub struct AgentsView {
     pub entries: Vec<AgentEntry>,
-    /// Project folder and the entries working in it.
-    pub groups: Vec<(Option<PathBuf>, Vec<usize>)>,
+    /// Machine (`None` = this PC), project folder, and the entries working in it.
+    pub groups: Vec<(Option<String>, Option<PathBuf>, Vec<usize>)>,
     /// At least one scan finished.
     pub scanned: bool,
     pub selected: Option<u32>,
@@ -184,8 +188,12 @@ impl AgentsView {
         self.groups.clear();
         for (i, e) in entries.iter().enumerate() {
             match self.groups.last_mut() {
-                Some((cwd, list)) if *cwd == e.agent.cwd => list.push(i),
-                _ => self.groups.push((e.agent.cwd.clone(), vec![i])),
+                Some((machine, cwd, list)) if *cwd == e.agent.cwd && *machine == e.machine => {
+                    list.push(i);
+                }
+                _ => self
+                    .groups
+                    .push((e.machine.clone(), e.agent.cwd.clone(), vec![i])),
             }
         }
         self.entries = entries;
@@ -194,7 +202,7 @@ impl AgentsView {
 
     pub fn rows(&self) -> Vec<AgentRow> {
         let mut rows = Vec::new();
-        for (g, (_, list)) in self.groups.iter().enumerate() {
+        for (g, (_, _, list)) in self.groups.iter().enumerate() {
             rows.push(AgentRow::Group(g));
             for &i in list {
                 rows.push(AgentRow::Agent(i, 0));
@@ -226,7 +234,18 @@ pub enum SortBy {
 
 #[derive(Debug, Default)]
 pub struct MonitorView {
+    /// This PC's latest sample.
     pub snap: Option<std::sync::Arc<mao_sysmon::Snapshot>>,
+    /// Servers panes are connected to (chips beside "This PC").
+    pub machines: Vec<String>,
+    /// The machine shown (`None` = this PC).
+    pub machine: Option<String>,
+    /// The shown server's sample, or a line about its connection.
+    pub remote_snap: Option<std::sync::Arc<mao_sysmon::Snapshot>>,
+    pub remote_state: Option<String>,
+    /// The focused pane's machine last time we looked: when it changes, the
+    /// monitor follows it (a chip click still picks another).
+    pub followed: Option<String>,
     pub sort: SortBy,
     /// Scroll offset in pixels.
     pub scroll: f32,
@@ -237,9 +256,18 @@ pub struct MonitorView {
 pub const TOP_PROCESSES: usize = 12;
 
 impl MonitorView {
+    /// The sample on screen: this PC's or the chosen server's.
+    pub fn shown(&self) -> Option<&mao_sysmon::Snapshot> {
+        if self.machine.is_some() {
+            self.remote_snap.as_deref()
+        } else {
+            self.snap.as_deref()
+        }
+    }
+
     /// The busiest processes by the current sort key.
     pub fn top(&self) -> Vec<&mao_sysmon::ProcInfo> {
-        let Some(procs) = self.snap.as_ref().and_then(|s| s.processes.as_ref()) else {
+        let Some(procs) = self.shown().and_then(|s| s.processes.as_ref()) else {
             return Vec::new();
         };
         let mut list: Vec<&mao_sysmon::ProcInfo> = procs.iter().filter(|p| p.pid != 0).collect();
@@ -267,9 +295,47 @@ pub struct Files {
     type_ahead: String,
     type_ahead_at: Option<Instant>,
     last_click: Option<(Instant, PathBuf)>,
+    /// The machine `tree` shows (`None` = this PC). Other machines' trees
+    /// (with their expanded folders, scroll and selection) wait in `parked`.
+    pub machine: Option<String>,
+    parked: HashMap<Option<String>, (Tree, usize, Option<PathBuf>)>,
+    /// Server folders opened again: their cached listing must be dropped.
+    pub relist: Vec<PathBuf>,
+    /// Server mode: a line about its connection while nothing can be shown.
+    pub remote_note: Option<String>,
 }
 
 impl Files {
+    /// Shows `machine`'s tree (`None` = this PC), keeping the other one's
+    /// state for when it comes back.
+    pub fn switch_machine(&mut self, machine: Option<String>) {
+        if self.machine == machine {
+            return;
+        }
+        let tree = std::mem::take(&mut self.tree);
+        self.parked.insert(
+            self.machine.take(),
+            (tree, self.scroll, self.selected.take()),
+        );
+        let (tree, scroll, selected) = self.parked.remove(&machine).unwrap_or_default();
+        self.tree = tree;
+        self.scroll = scroll;
+        self.selected = selected;
+        self.machine = machine;
+        if self.machine.is_some() {
+            // A server's folders come through its channel, not the local service.
+            self.fs = None;
+        }
+    }
+
+    /// Server mode: points the tree at `root` (no local listing or watching).
+    pub fn set_remote_root(&mut self, root: &Path) {
+        if self.tree.set_root(root) {
+            self.scroll = 0;
+            self.selected = None;
+        }
+    }
+
     /// Starts the listing/watching service if needed and points the tree at `root`.
     pub fn activate(&mut self, root: &Path, notify: impl FnOnce() -> FsService) {
         if self.fs.is_none() {
@@ -310,6 +376,11 @@ impl Files {
 
     pub fn toggle(&mut self, dir: &Path) {
         self.tree.toggle(dir);
+        // A server has no watcher: opening a folder lists it afresh.
+        if self.machine.is_some() && self.tree.is_expanded(dir) {
+            self.tree.mark_loading(dir);
+            self.relist.push(dir.to_path_buf());
+        }
         self.sync_watches();
     }
 

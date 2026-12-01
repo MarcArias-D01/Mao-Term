@@ -24,7 +24,15 @@ while IFS= read -r line; do
             ;;
         ls)
             # One entry per line; directories (also through symlinks) end in /.
-            ls -1ApL -- "$arg" 2>&1
+            # A broken symlink inside is not the folder failing: only an
+            # unreadable folder is.
+            if [ -d "$arg" ] && [ -r "$arg" ] && [ -x "$arg" ]; then
+                ls -1ApL -- "$arg" 2>/dev/null
+                true
+            else
+                echo "cannot open $arg"
+                false
+            fi
             ;;
         cat)
             # cat <max bytes> <path>: base64, so any bytes survive the framing.
@@ -43,6 +51,8 @@ while IFS= read -r line; do
             echo "##host"; cat /proc/sys/kernel/hostname 2>/dev/null || hostname
             ;;
         ps)
+            echo "##ncpu"
+            getconf _NPROCESSORS_ONLN 2>/dev/null || grep -c '^processor' /proc/cpuinfo
             echo "##ps"
             ps -eo pid=,ppid=,pcpu=,rss=,etimes=,comm=,args= 2>/dev/null
             echo "##cwd"

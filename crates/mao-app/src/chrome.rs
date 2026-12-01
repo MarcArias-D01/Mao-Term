@@ -310,13 +310,21 @@ impl ContextMenu {
         if e.pane.is_some() {
             items.push(GoToPane);
         }
-        if a.cwd.is_some() {
-            items.extend([OpenInNewTab, Reveal, CopyPath]);
+        if e.machine.is_some() {
+            // On a server: nothing here can open its folder or signal its pid.
+            if a.cwd.is_some() {
+                items.push(CopyPath);
+            }
+            items.push(CopyPid);
+        } else {
+            if a.cwd.is_some() {
+                items.extend([OpenInNewTab, Reveal, CopyPath]);
+            }
+            if a.sessions_dir.is_some() {
+                items.push(OpenSessions);
+            }
+            items.extend([CopyPid, KillProcess]);
         }
-        if a.sessions_dir.is_some() {
-            items.push(OpenSessions);
-        }
-        items.extend([CopyPid, KillProcess]);
         Self {
             x,
             y,
@@ -425,6 +433,16 @@ impl ContextMenu {
         }
     }
 
+    /// Menu of a file or folder on a server (only what works there).
+    pub fn remote_entry(x: f32, y: f32, target: std::path::PathBuf, is_dir: bool) -> Self {
+        use FileAction::*;
+        let first = if is_dir { Cd } else { Open };
+        Self {
+            items: vec![first, InsertPath, CopyPath],
+            ..Self::new(x, y, target, is_dir)
+        }
+    }
+
     /// Menu of an SSH host (`target` = the config file, for config hosts).
     pub fn ssh(x: f32, y: f32, host: &mao_ssh::Host) -> Self {
         use FileAction::*;
@@ -510,6 +528,8 @@ pub enum Hit {
     Mascot,
     /// The SSH panel's *Edit SSH config* button.
     SshEditConfig,
+    /// A machine chip in the monitor (0 = this PC, then the servers).
+    MonitorMachine(usize),
 }
 
 /// What hit-testing needs to know about the window.
@@ -632,6 +652,11 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
             }
             if sidebar.panel == Panel::Ssh && panel_hits.ssh_edit.contains(x, y) {
                 return Hit::SshEditConfig;
+            }
+            if sidebar.panel == Panel::Monitor
+                && let Some(i) = panel_hits.machines.iter().position(|r| r.contains(x, y))
+            {
+                return Hit::MonitorMachine(i);
             }
             if layout.sidebar_rows.contains(x, y) {
                 let row = ((y - layout.sidebar_rows.y) / m.row) as usize;
@@ -1090,13 +1115,15 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
             panels::draw_agents(ui, s);
         }
         Panel::Monitor => {
-            let host = s
-                .sidebar
-                .monitor
-                .snap
-                .as_ref()
-                .map_or_else(String::new, |snap| snap.host.clone());
-            subtitle(ui, host);
+            // With servers connected, that line holds the machine chips.
+            if s.sidebar.monitor.machines.is_empty() {
+                let host = s
+                    .sidebar
+                    .monitor
+                    .shown()
+                    .map_or_else(String::new, |snap| snap.host.clone());
+                subtitle(ui, host);
+            }
             return panels::draw_monitor(ui, s);
         }
         Panel::Ssh => {
@@ -1125,6 +1152,13 @@ fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
     } else {
         ""
     };
+    // A server's tree says which server.
+    let root_name = match &files.machine {
+        Some(host) if root_name.is_empty() => format!("⇄ {host}"),
+        Some(host) => format!("⇄ {host} · {root_name}"),
+        None => root_name,
+    };
+    let suffix = if files.machine.is_some() { "" } else { suffix };
     let mut t = text(
         KEY_SIDEBAR | 2,
         format!("{root_name}{suffix}"),
@@ -1140,6 +1174,9 @@ fn draw_files(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) {
     let rows = files.tree.rows();
     if rows.is_empty() {
         let msg = match files.tree.root_error() {
+            _ if files.machine.is_some() && files.remote_note.is_some() => {
+                files.remote_note.clone().unwrap_or_default()
+            }
             Some(e) => format!("Cannot read folder: {e}"),
             None if files.tree.root().is_none() => {
                 "No folder (the shell hasn't reported one yet)".to_owned()

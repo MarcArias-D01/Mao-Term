@@ -23,6 +23,7 @@ mao-input.workspace = true
 mao-render.workspace = true
 mao-sysmon.workspace = true
 mao-ssh.workspace = true
+mao-remote.workspace = true
 mao-terminal.workspace = true
 mao-ui.workspace = true
 tracing.workspace = true

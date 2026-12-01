@@ -189,6 +189,10 @@ impl Pane {
     }
 
     pub fn quoting(&self) -> mao_complete::Quoting {
+        // A server's shell is POSIX, whatever runs here.
+        if self.remote.is_some() {
+            return mao_complete::Quoting::Posix;
+        }
         match self.terminal.shell_kind() {
             ShellKind::PowerShell => mao_complete::Quoting::PowerShell,
             _ => mao_complete::Quoting::Posix,

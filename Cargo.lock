@@ -1348,6 +1348,7 @@ dependencies = [
  "mao-docs",
  "mao-fs",
  "mao-input",
+ "mao-remote",
  "mao-render",
  "mao-ssh",
  "mao-sysmon",

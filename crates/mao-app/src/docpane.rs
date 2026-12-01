@@ -170,6 +170,8 @@ pub struct DocPane {
     last_click: Option<(Instant, edit::Pos, u8)>,
     /// Close the pane once the save in flight succeeds.
     pub close_when_saved: bool,
+    /// A server file (`host:path`) shown from a local copy: read-only.
+    pub remote: Option<String>,
 }
 
 impl DocPane {
@@ -212,6 +214,7 @@ impl DocPane {
             save_error: None,
             last_click: None,
             close_when_saved: false,
+            remote: None,
         }
     }
 
@@ -237,6 +240,11 @@ impl DocPane {
     }
 
     pub fn name(&self) -> String {
+        if let Some(remote) = &self.remote {
+            let file = remote.rsplit('/').next().unwrap_or(remote);
+            let host = remote.split(':').next().unwrap_or("");
+            return format!("⇄ {host} · {file}");
+        }
         let name = self.path.file_name().map_or_else(
             || self.path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -255,7 +263,7 @@ impl DocPane {
 
     /// The editor applies to what is on screen (Markdown: only its source).
     pub fn editable_view(&self) -> bool {
-        self.editor.is_some() && (!self.is_markdown() || self.source)
+        self.remote.is_none() && self.editor.is_some() && (!self.is_markdown() || self.source)
     }
 
     /// A (re)loaded version of the document arrived.
@@ -848,6 +856,8 @@ impl DocPane {
             parts.push(ed.indent.label());
             parts.push(ed.eol_label().into());
             parts.push(ed.encoding.label().into());
+        } else if let Some(remote) = &self.remote {
+            parts.push(format!("{remote} (read-only)"));
         } else if self.text().is_some() && doc.source.is_some() {
             parts.push("read-only".into());
         }

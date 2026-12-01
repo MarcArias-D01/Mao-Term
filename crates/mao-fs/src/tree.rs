@@ -74,6 +74,17 @@ impl Tree {
         self.expanded.clear();
     }
 
+    /// Whether `dir`'s listing is missing or still loading (sources without a
+    /// watcher, like a server, feed it when this is true).
+    pub fn needs_listing(&self, dir: &Path) -> bool {
+        matches!(self.dirs.get(dir), None | Some(Dir::Loading))
+    }
+
+    /// Marks `dir` to be listed again (its old listing stays out of view).
+    pub fn mark_loading(&mut self, dir: &Path) {
+        self.dirs.insert(dir.to_path_buf(), Dir::Loading);
+    }
+
     /// Stores a listing.
     pub fn on_listed(&mut self, dir: &Path, entries: Vec<Entry>) {
         self.dirs.insert(dir.to_path_buf(), Dir::Loaded(entries));

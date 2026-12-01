@@ -20,10 +20,15 @@ pub struct PanelHits {
     pub content_h: f32,
     /// The SSH panel's *Edit SSH config* button.
     pub ssh_edit: Rect,
+    /// The monitor's machine chips (0 = this PC, then the servers).
+    pub machines: Vec<Rect>,
 }
 
 impl PanelHits {
     pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some(i) = self.machines.iter().position(|r| r.contains(x, y)) {
+            return Some(Hit::MonitorMachine(i));
+        }
         if self.sort_cpu.contains(x, y) {
             return Some(Hit::MonitorSort(SortBy::Cpu));
         }
@@ -73,6 +78,48 @@ fn connected_hosts(s: &DrawState<'_>) -> Vec<String> {
         .values()
         .filter_map(|p| p.remote.as_ref().map(|r| r.host.clone()))
         .collect()
+}
+
+/// The monitor's "This PC" / "⇄ server" chips, on the header's second line.
+fn draw_machine_chips(ui: &mut UiFrame, s: &DrawState<'_>) -> Vec<Rect> {
+    let (l, m, c) = (s.layout, s.metrics, s.colors);
+    let view = &s.sidebar.monitor;
+    let area = l.sidebar_rows;
+    let h = m.px(20.0);
+    let y = area.y - m.px(26.0) + ((m.px(26.0) - h) / 2.0).round();
+    let mut x = area.x + m.px(14.0);
+    let labels =
+        std::iter::once("This PC".to_owned()).chain(view.machines.iter().map(|h| format!("⇄ {h}")));
+    let mut rects = Vec::new();
+    for (i, label) in labels.enumerate() {
+        let chosen = match i {
+            0 => view.machine.is_none(),
+            _ => view.machine.as_deref() == view.machines.get(i - 1).map(String::as_str),
+        };
+        let w = (label.chars().count() as f32 * m.ui_text * 0.58 + m.px(14.0)).round();
+        if x + w > area.right() - m.px(8.0) {
+            break;
+        }
+        let r = Rect::new(x, y, w, h);
+        let hovered = *s.hover == Hit::MonitorMachine(i);
+        let fill = if chosen {
+            mix(c.chrome, c.accent, 0.3)
+        } else {
+            mix(c.chrome, c.fg, if hovered { 0.14 } else { 0.06 })
+        };
+        ui.rounded_rect(r.x, r.y, r.w, r.h, fill, m.px(5.0));
+        ui.texts.push(text(
+            KEY_MONITOR | 0xFFFF_0000 | i as u64,
+            label,
+            r,
+            m.ui_text * 0.85,
+            if chosen || hovered { c.fg } else { c.dim },
+            Align::Center,
+        ));
+        rects.push(r);
+        x += w + m.px(6.0);
+    }
+    rects
 }
 
 /// Wraps `text` into lines of at most `max_chars` characters.
@@ -276,7 +323,7 @@ pub fn draw_agents(ui: &mut UiFrame, s: &DrawState<'_>) {
         let k = KEY_AGENTS | ((slot - view.scroll) as u64) << 4;
         match *row {
             AgentRow::Group(g) => {
-                let (cwd, _) = &view.groups[g];
+                let (machine, cwd, _) = &view.groups[g];
                 let (name, path) = match cwd {
                     Some(p) => (
                         p.file_name().map_or_else(
@@ -286,6 +333,11 @@ pub fn draw_agents(ui: &mut UiFrame, s: &DrawState<'_>) {
                         p.display().to_string(),
                     ),
                     None => ("Unknown folder".to_owned(), String::new()),
+                };
+                // On a server: say which, before the folder.
+                let name = match machine {
+                    Some(host) => format!("⇄ {host} · {name}"),
+                    None => name,
                 };
                 let name_w =
                     (name.chars().count() as f32 * m.ui_text * 0.62 + m.px(8.0)).min(rr.w * 0.6);
@@ -397,15 +449,31 @@ pub fn draw_monitor(ui: &mut UiFrame, s: &DrawState<'_>) -> PanelHits {
     let area = l.sidebar_rows;
     let pad = m.px(14.0);
     let mut hits = PanelHits::default();
-    let Some(snap) = view.snap.as_deref() else {
-        ui.texts.push(text(
-            KEY_MONITOR,
-            "Sampling…",
-            Rect::new(area.x + pad, area.y, area.w - 2.0 * pad, m.row),
-            m.ui_text,
-            c.dim,
-            Align::Left,
-        ));
+    if !view.machines.is_empty() {
+        hits.machines = draw_machine_chips(ui, s);
+    }
+    let Some(snap) = view.shown() else {
+        let note = match (&view.machine, &view.remote_state) {
+            (Some(_), Some(state)) => state.clone(),
+            (Some(host), None) => format!("Sampling {host}…"),
+            (None, _) => "Sampling…".to_owned(),
+        };
+        let max_chars = ((area.w - 2.0 * pad) / (m.ui_text * 0.5)).max(10.0) as usize;
+        for (i, line) in wrap(&note, max_chars).into_iter().enumerate() {
+            ui.texts.push(text(
+                KEY_MONITOR | 0xFF00 | i as u64,
+                line,
+                Rect::new(
+                    area.x + pad,
+                    area.y + i as f32 * m.px(20.0),
+                    area.w - 2.0 * pad,
+                    m.px(20.0),
+                ),
+                m.ui_text * 0.9,
+                c.dim,
+                Align::Left,
+            ));
+        }
         return hits;
     };
     let inner = Rect::new(
