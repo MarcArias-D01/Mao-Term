@@ -66,12 +66,12 @@ pub fn ssh_summary(s: &DrawState<'_>) -> String {
     }
 }
 
-/// Aliases with an `ssh` running in some pane (from the submitted command line).
+/// Hosts some pane is connected to.
 fn connected_hosts(s: &DrawState<'_>) -> Vec<String> {
     s.workspace
         .panes
         .values()
-        .filter_map(|p| p.running.as_deref().and_then(mao_ssh::host_of_command))
+        .filter_map(|p| p.remote.as_ref().map(|r| r.host.clone()))
         .collect()
 }
 

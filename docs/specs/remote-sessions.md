@@ -1,6 +1,6 @@
 # Spec: Remote sessions (SSH)
 
-- **Status:** Approved
+- **Status:** In progress (detection and labels done)
 - **Milestone:** Post-M7 (after [ssh-manager](ssh-manager.md))
 - **Crates:** `mao-remote` (new), `mao-terminal`, `mao-sysmon`, `mao-agents`, `mao-fs`, `mao-app`
 - **Related:** [ssh-manager](ssh-manager.md), [shell-integration](shell-integration.md), [file-tree](file-tree.md), [system-monitor](system-monitor.md), [agents-panel](agents-panel.md), [ADR 0009](../decisions/0009-remote-data-channel.md)
@@ -13,8 +13,12 @@ always labeled so you know which machine you are looking at.
 
 ## Scope
 
-- **Detection**: a pane is *remote* while an `ssh` process runs under its shell (found in the
-  process tree the sampler already reads); the host comes from its arguments (alias as typed).
+- **Detection**: a pane is *remote* from the moment the input editor submits an `ssh` command
+  (host = the alias as typed, `mao_ssh::host_of_command`) or the shell reports a directory on
+  another host (OSC 7). It is local again on a local OSC 7, or — for a server that reports
+  nothing — when the `ssh` command ends. (Not from the process tree: the sampler only runs while
+  the agents/monitor panels are open, and the label must always be right. `ssh` typed with the
+  editor off is only seen once the server reports its directory.)
 - **Data channel** (ADR 0009): Mao-Term runs a second, background `ssh` to that host executing
   a small POSIX `sh` script that answers requests on stdin/stdout. Nothing installed on the
   server for this.
@@ -77,11 +81,13 @@ always labeled so you know which machine you are looking at.
 
 ## Technical design
 
-- **`mao-terminal`**: OSC 7 keeps the hostname: `ShellEvent::Cwd { host, path }`; a host other
-  than the local one (or `localhost`/empty) is remote — **today the host is dropped and a remote
-  path would be taken as local (bug, fixed here)**.
-- **Detection**: `mao-sysmon` already has the process tree; the app maps pane shell pid →
-  descendant `ssh` → argv → host alias (parsing ssh's options to skip their values).
+- **`mao-terminal`**: OSC 7 naming another machine is `ShellEvent::HostCwd { host, path }` (local =
+  empty, `localhost`, or this machine's name — `/proc/sys/kernel/hostname` / `COMPUTERNAME`, full
+  or short). Before, the host was dropped on Linux and a server's path was taken as local (bug,
+  fixed). On Windows, outside an SSH session, a foreign host is a file share (`unc_path`).
+- **Detection**: `pane::Remote` (`host`, server `cwd`, `reports`), driven by `Remote::on_submit` /
+  `Remote::on_event` (pure, unit tested). While remote, path completion offers no local files
+  (`Request::paths = false`).
 - **`mao-remote`** (new):
   - `Channel::open(host)`: spawns `ssh -T -o BatchMode=yes [-o ControlPath=…] <host> sh -s`, writes
     the bootstrap script, then a line protocol: request `id verb args`, response framed lines.
@@ -108,12 +114,12 @@ always labeled so you know which machine you are looking at.
 
 ## Acceptance criteria
 
-- [ ] `ssh web1` in a pane shows the host chip in the tab within 2 s; `exit` removes it.
+- [x] `ssh web1` in a pane shows the host chip in the tab within 2 s; `exit` removes it. (Tab, input box and status bar; simulated server OSC 7 live, `ssh` lifecycle in unit tests.)
 - [ ] With that pane focused, the file tree lists the server's home; expanding folders and opening a text file work.
 - [ ] After *Install integration*, `cd /var/log` on the server moves the tree there; *Uninstall* restores the rc file byte for byte.
 - [ ] The monitor switcher shows *This PC* and *web1*; web1's CPU/memory match `top` on the server within a few %.
 - [ ] An agent (e.g. Claude Code) running on the server appears under *web1* in the agents panel.
-- [ ] A remote OSC 7 path is never used as a local path (new pane / file tree).
+- [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
 - [ ] Linux client: no second password/2FA prompt for connections opened from Mao-Term.
 - [ ] Windows client with key auth: works; password-only server: clear *Needs key-based login* message.
 - [ ] No remote pane → 0 extra threads, 0% idle CPU.

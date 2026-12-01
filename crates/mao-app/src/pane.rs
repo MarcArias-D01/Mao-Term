@@ -43,6 +43,54 @@ struct PaneMouse {
     scroll_accum: f32,
 }
 
+/// The pane's shell is connected to a server over SSH.
+/// See `docs/specs/remote-sessions.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    /// The host as typed after `ssh` (an alias), or the name the server reports.
+    pub host: String,
+    /// The server's current directory, when its shell reports it (OSC 7).
+    pub cwd: Option<String>,
+    /// The server's shell sends OSC 7 (Mao-Term's integration or its own).
+    pub reports: bool,
+}
+
+impl Remote {
+    /// A command line was submitted: an `ssh` call makes the pane remote.
+    pub fn on_submit(slot: &mut Option<Remote>, line: &str) {
+        if let Some(host) = mao_ssh::host_of_command(line) {
+            *slot = Some(Remote {
+                host,
+                cwd: None,
+                reports: false,
+            });
+        }
+    }
+
+    /// Follows the shell marks: the server's OSC 7 keeps it remote (with its
+    /// directory); a local OSC 7, or the end of an `ssh` whose server reports
+    /// nothing, brings it home. (A server that reports sends its own command
+    /// marks, so its command ends don't count.)
+    pub fn on_event(slot: &mut Option<Remote>, event: &ShellEvent) {
+        match event {
+            ShellEvent::Cwd(_) => *slot = None,
+            ShellEvent::CommandEnd(_) if slot.as_ref().is_some_and(|r| !r.reports) => {
+                *slot = None;
+            }
+            ShellEvent::HostCwd { host, path } => {
+                let r = slot.get_or_insert_with(|| Remote {
+                    host: host.clone(),
+                    cwd: None,
+                    reports: true,
+                });
+                r.cwd = Some(path.clone());
+                r.reports = true;
+            }
+            _ => {}
+        }
+    }
+}
+
 pub struct Pane {
     pub id: PaneId,
     pub terminal: Terminal,
@@ -75,6 +123,8 @@ pub struct Pane {
     pub running: Option<String>,
     /// When the running command started (OSC 133;C), to time it.
     pub command_started: Option<Instant>,
+    /// Connected to a server (`ssh`), if so.
+    pub remote: Option<Remote>,
     /// A line to submit at the first prompt (e.g. `ssh web1` for a new tab),
     /// and when that prompt appeared (`None` = not yet).
     pub pending_submit: Option<String>,
@@ -108,6 +158,7 @@ impl Pane {
             input_drawn: None,
             running: None,
             command_started: None,
+            remote: None,
             pending_submit: None,
             prompt_seen: None,
             last_output: Instant::now(),
@@ -146,6 +197,7 @@ impl Pane {
 
     /// Applies a shell-integration mark.
     pub fn on_shell_event(&mut self, event: ShellEvent) {
+        Remote::on_event(&mut self.remote, &event);
         match event {
             ShellEvent::PromptStart => self.shell = ShellState::Prompt,
             ShellEvent::PromptEnd => {
@@ -159,6 +211,8 @@ impl Pane {
                 self.git = None;
             }
             ShellEvent::Cwd(path) => self.cwd = Some(path),
+            // Tracked in `remote`.
+            ShellEvent::HostCwd { .. } => {}
             // Handled by the app (opens a document pane).
             ShellEvent::Open(_) => {}
         }
@@ -167,10 +221,12 @@ impl Pane {
     /// Display name: the cwd's folder if known, else the program's title.
     pub fn display_name(&self) -> String {
         // Connected somewhere: name the server, not the local folder.
+        if let Some(r) = &self.remote {
+            return format!("⇄ {}", r.host);
+        }
         if let Some(host) = self
-            .running
+            .pending_submit
             .as_deref()
-            .or(self.pending_submit.as_deref())
             .and_then(mao_ssh::host_of_command)
         {
             return format!("⇄ {host}");
@@ -185,11 +241,26 @@ impl Pane {
         }
     }
 
+    /// A command line was submitted: an `ssh` call makes the pane remote.
+    pub fn on_submit(&mut self, line: &str) {
+        Remote::on_submit(&mut self.remote, line);
+    }
+
+    /// `user@host:~/dir`-style label of where the shell is, when remote.
+    pub fn remote_label(&self) -> Option<String> {
+        let r = self.remote.as_ref()?;
+        Some(match &r.cwd {
+            Some(cwd) => format!("{}:{cwd}", r.host),
+            None => r.host.clone(),
+        })
+    }
+
     /// Swaps in a new terminal (shell restart), keeping the pane's place.
     pub fn replace_terminal(&mut self, terminal: Terminal) {
         self.terminal = terminal;
         self.title.clear();
         self.exited = false;
+        self.remote = None;
         self.full_redraw = true;
         self.shell = ShellState::Unknown;
         self.last_exit = None;
@@ -523,5 +594,56 @@ pub fn grid_for(rect: Rect, pad: f32, cell: CellMetrics) -> GridSize {
         rows: rows as u16,
         cell_width: cell.width as u16,
         cell_height: cell.height as u16,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host_cwd(host: &str, path: &str) -> ShellEvent {
+        ShellEvent::HostCwd {
+            host: host.into(),
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn ssh_to_a_server_that_reports_nothing() {
+        let mut r = None;
+        Remote::on_submit(&mut r, "ls -la");
+        assert_eq!(r, None);
+        Remote::on_submit(&mut r, "ssh -p 2222 root@web1");
+        assert_eq!(r.as_ref().map(|r| r.host.as_str()), Some("web1"));
+        Remote::on_event(&mut r, &ShellEvent::CommandStart);
+        assert!(r.is_some());
+        // `exit`: the local shell reports the end of `ssh`.
+        Remote::on_event(&mut r, &ShellEvent::CommandEnd(Some(0)));
+        assert_eq!(r, None);
+    }
+
+    #[test]
+    fn a_server_with_integration_keeps_its_own_marks() {
+        let mut r = None;
+        Remote::on_submit(&mut r, "ssh web1");
+        Remote::on_event(&mut r, &host_cwd("web1.lan", "/home/me"));
+        // Commands run on the server: their ends don't bring the pane home.
+        Remote::on_event(&mut r, &ShellEvent::CommandStart);
+        Remote::on_event(&mut r, &ShellEvent::CommandEnd(Some(1)));
+        Remote::on_event(&mut r, &host_cwd("web1.lan", "/var/log"));
+        let remote = r.clone().unwrap();
+        assert_eq!(remote.host, "web1");
+        assert_eq!(remote.cwd.as_deref(), Some("/var/log"));
+        // Back on this machine.
+        Remote::on_event(&mut r, &ShellEvent::CommandEnd(Some(0)));
+        Remote::on_event(&mut r, &ShellEvent::Cwd(PathBuf::from("/home/local")));
+        assert_eq!(r, None);
+    }
+
+    #[test]
+    fn ssh_typed_without_the_editor_is_found_by_its_osc7() {
+        let mut r = None;
+        Remote::on_event(&mut r, &host_cwd("db", "/srv"));
+        assert_eq!(r.map(|r| (r.host, r.reports)), Some(("db".into(), true)));
     }
 }

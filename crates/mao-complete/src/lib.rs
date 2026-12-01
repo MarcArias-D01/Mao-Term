@@ -81,6 +81,8 @@ pub struct Request<'a> {
     pub cursor: usize,
     pub cwd: Option<&'a Path>,
     pub quoting: Quoting,
+    /// Offer this machine's files (not when the shell runs on a server).
+    pub paths: bool,
 }
 
 pub struct Engine {
@@ -351,6 +353,9 @@ impl Engine {
     }
 
     fn add_paths(&self, items: &mut Vec<Item>, token: &str, req: Request<'_>, dirs_only: bool) {
+        if !req.paths {
+            return;
+        }
         items.extend(
             paths::complete(token, req.cwd, dirs_only)
                 .into_iter()
@@ -428,6 +433,7 @@ mod tests {
             cursor: line.len(),
             cwd: None,
             quoting: Quoting::Posix,
+            paths: true,
         }
     }
 
@@ -501,6 +507,15 @@ mod tests {
         // After the host comes the remote command.
         assert!(e.complete(req("ssh web1 ")).items.is_empty());
         assert_eq!(inserts(&e.complete(req("sftp d"))), ["db"]);
+    }
+
+    #[test]
+    fn no_local_paths_on_a_server() {
+        let dir = std::env::temp_dir();
+        let mut r = req("cat ");
+        r.cwd = Some(&dir);
+        r.paths = false;
+        assert!(engine().complete(r).items.is_empty());
     }
 
     #[test]

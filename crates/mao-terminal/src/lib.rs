@@ -31,7 +31,7 @@ use crate::pty::ScanningPty;
 use alacritty_terminal::vte::ansi::{CursorShape as VtCursorShape, Processor};
 
 pub use integration::ShellKind;
-pub use osc::ShellEvent;
+pub use osc::{ShellEvent, unc_path};
 pub use palette::{Palette, Rgb8};
 
 /// Errors raised when creating a terminal session.

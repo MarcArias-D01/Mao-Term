@@ -66,6 +66,8 @@ pub struct Ctx<'a> {
     pub cwd: Option<&'a Path>,
     pub quoting: Quoting,
     pub suggestions: bool,
+    /// Offer local files (not while the shell runs on a server).
+    pub paths: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -266,6 +268,7 @@ impl PromptEditor {
             cursor: self.line.cursor(),
             cwd: ctx.cwd,
             quoting: ctx.quoting,
+            paths: ctx.paths,
         })
     }
 

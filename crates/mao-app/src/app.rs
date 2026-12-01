@@ -468,6 +468,7 @@ impl Win {
                 cwd: pane.cwd.as_deref(),
                 quoting: pane.quoting(),
                 suggestions: config.input.suggestions,
+                paths: pane.remote.is_none(),
             };
             pane.editor.insert(&format!("{text} "), ctx);
         } else {
@@ -1664,6 +1665,7 @@ impl Win {
             cwd: pane.cwd.as_deref(),
             quoting: pane.quoting(),
             suggestions: config.input.suggestions,
+            paths: pane.remote.is_none(),
         };
         let outcome = pane.editor.on_key(event, mods, ctx);
         tracing::trace!(key = ?event.logical_key, text = ?event.text, ?outcome, line = pane.editor.line.text(), "editor key");
@@ -1696,6 +1698,7 @@ impl Win {
         pane.editor = crate::editor::PromptEditor::default();
         pane.shell = ShellState::Running;
         pane.running = (!line.trim().is_empty()).then(|| line.trim().to_owned());
+        pane.on_submit(line);
         // Timed from here: PowerShell and bash don't send OSC 133;C.
         pane.command_started = pane.running.is_some().then(Instant::now);
         pane.terminal.scroll_to_bottom();
@@ -1732,6 +1735,7 @@ impl Win {
                 cwd: pane.cwd.as_deref(),
                 quoting: pane.quoting(),
                 suggestions: config.input.suggestions,
+                paths: pane.remote.is_none(),
             };
             pane.editor.insert(text, ctx);
         }
@@ -2771,6 +2775,16 @@ impl Win {
                 let call = self.mascot_call(pane_id, tab_index, &event);
                 let prompt_ready = event == mao_terminal::ShellEvent::PromptEnd;
                 if let Some(pane) = self.ws.panes.get_mut(&pane_id) {
+                    // Windows: a host in OSC 7 outside an SSH session is a file
+                    // share (`\\server\share`), not a server.
+                    let event = match event {
+                        mao_terminal::ShellEvent::HostCwd { host, path }
+                            if cfg!(windows) && pane.remote.is_none() =>
+                        {
+                            mao_terminal::ShellEvent::Cwd(mao_terminal::unc_path(&host, &path))
+                        }
+                        e => e,
+                    };
                     pane.on_shell_event(event);
                 }
                 // A line queued for this pane's first prompt (SSH connect):
@@ -2945,11 +2959,16 @@ impl Win {
                         [pane.rect.x, pane.rect.y, pane.rect.w, rect.y - pane.rect.y],
                     );
                     pane.input_drawn = Some(rect);
-                    let cwd = pane
-                        .cwd
-                        .as_ref()
-                        .map_or_else(String::new, |p| short_path(p));
-                    let branch = pane.git_branch().map(str::to_owned);
+                    // On a server: its place, and no local git branch.
+                    let (cwd, branch) = match pane.remote_label() {
+                        Some(label) => (format!("⇄ {label}"), None),
+                        None => (
+                            pane.cwd
+                                .as_ref()
+                                .map_or_else(String::new, |p| short_path(p)),
+                            pane.git_branch().map(str::to_owned),
+                        ),
+                    };
                     self.inputs.push(InputView {
                         rect,
                         grid: grid_rect,

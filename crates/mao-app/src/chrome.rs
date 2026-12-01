@@ -1943,10 +1943,13 @@ fn draw_status(ui: &mut UiFrame, s: &DrawState<'_>) {
         d.path.display().to_string()
     } else {
         ws.focused_pane().map_or(String::new(), |p| {
-            let place = p
-                .cwd
-                .as_ref()
-                .map_or_else(|| p.title.clone(), |c| c.display().to_string());
+            let place = match p.remote_label() {
+                Some(label) => format!("⇄ {label}"),
+                None => p
+                    .cwd
+                    .as_ref()
+                    .map_or_else(|| p.title.clone(), |c| c.display().to_string()),
+            };
             match p.last_exit {
                 Some(code) if code != 0 => format!("{place}   ✗ exit {code}"),
                 _ => place,

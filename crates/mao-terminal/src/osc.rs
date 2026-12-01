@@ -19,8 +19,11 @@ pub enum ShellEvent {
     CommandStart,
     /// `OSC 133;D[;code]` — the command finished.
     CommandEnd(Option<i32>),
-    /// `OSC 7;file://host/path` — current directory.
+    /// `OSC 7;file://host/path` — current directory, on this machine.
     Cwd(PathBuf),
+    /// `OSC 7` naming another machine: a shell on a server (over SSH), or a
+    /// network share on Windows (see [`unc_path`]). `path` is decoded, `/`-separated.
+    HostCwd { host: String, path: String },
     /// `OSC 7770;open;file://host/path` — show a file in the document viewer.
     Open(PathBuf),
 }
@@ -146,13 +149,37 @@ fn parse(payload: &[u8]) -> Option<ShellEvent> {
                 _ => None,
             }
         }
-        "7" => parse_file_url(rest).map(ShellEvent::Cwd),
+        "7" => parse_cwd(rest),
         "7770" => match rest.split_once(';')? {
             ("open", url) => parse_file_url(url).map(ShellEvent::Open),
             _ => None,
         },
         _ => None,
     }
+}
+
+/// `OSC 7`: a local directory, or one on another host.
+fn parse_cwd(url: &str) -> Option<ShellEvent> {
+    let rest = url.strip_prefix("file://")?;
+    let host = rest.find('/').map_or(rest, |i| &rest[..i]);
+    if is_foreign_host(host) {
+        let path = rest.find('/').map_or("/", |i| &rest[i..]);
+        return Some(ShellEvent::HostCwd {
+            host: host.to_owned(),
+            path: percent_decode(path)?,
+        });
+    }
+    parse_file_url(url).map(ShellEvent::Cwd)
+}
+
+/// A host name that is not this machine (empty and `localhost` are local).
+fn is_foreign_host(host: &str) -> bool {
+    !host.is_empty() && !host.eq_ignore_ascii_case("localhost") && !is_local_host(host)
+}
+
+/// Windows: `\\host\share\dir` for an `OSC 7` naming a file server.
+pub fn unc_path(host: &str, path: &str) -> PathBuf {
+    PathBuf::from(format!("\\\\{host}{}", path.replace('/', "\\")))
 }
 
 /// Parses `file://host/path` (percent-encoded) into a local path.
@@ -172,10 +199,7 @@ fn parse_file_url(url: &str) -> Option<PathBuf> {
             && bytes[1].is_ascii_alphabetic();
         let p = if has_drive {
             path[1..].replace('/', "\\")
-        } else if !host.is_empty()
-            && !host.eq_ignore_ascii_case("localhost")
-            && !is_local_host(host)
-        {
+        } else if is_foreign_host(host) {
             format!("\\\\{host}{}", path.replace('/', "\\"))
         } else {
             path.replace('/', "\\")
@@ -186,14 +210,30 @@ fn parse_file_url(url: &str) -> Option<PathBuf> {
     }
 }
 
-#[cfg(windows)]
+/// Whether `host` names this machine (full or short name, any case). When the
+/// machine's name can't be found, every host counts as local (as before).
 fn is_local_host(host: &str) -> bool {
-    std::env::var("COMPUTERNAME").is_ok_and(|name| name.eq_ignore_ascii_case(host))
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(name) = NAME.get_or_init(local_hostname) else {
+        return true;
+    };
+    let short = |s: &str| s.split('.').next().unwrap_or(s).to_ascii_lowercase();
+    host.eq_ignore_ascii_case(name) || short(host) == short(name)
+}
+
+#[cfg(windows)]
+fn local_hostname() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty())
 }
 
 #[cfg(not(windows))]
-fn is_local_host(_host: &str) -> bool {
-    true
+fn local_hostname() -> Option<String> {
+    ["/proc/sys/kernel/hostname", "/etc/hostname"]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("HOSTNAME").ok().filter(|n| !n.is_empty()))
 }
 
 fn percent_decode(s: &str) -> Option<String> {
@@ -249,6 +289,27 @@ mod tests {
     fn ignores_other_sequences() {
         let ev = scan(&[b"\x1b[31mred\x1b[0m\x1b]0;title\x07\x1b]8;;http://x\x1b\\"]);
         assert!(ev.is_empty());
+    }
+
+    #[test]
+    fn cwd_on_another_host_is_not_local() {
+        let ev = scan(&[b"\x1b]7;file://web1.example.net/home/me/my%20app\x07"]);
+        assert_eq!(
+            ev,
+            vec![ShellEvent::HostCwd {
+                host: "web1.example.net".into(),
+                path: "/home/me/my app".into(),
+            }]
+        );
+        if let Some(name) = local_hostname() {
+            let url = format!("\x1b]7;file://{}/tmp\x07", name.to_uppercase());
+            let ev = scan(&[url.as_bytes()]);
+            assert!(matches!(&ev[..], [ShellEvent::Cwd(_)]), "{ev:?}");
+        }
+        assert!(matches!(
+            &scan(&[b"\x1b]7;file://localhost/tmp\x07"])[..],
+            [ShellEvent::Cwd(_)]
+        ));
     }
 
     #[test]
