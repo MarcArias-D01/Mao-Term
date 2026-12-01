@@ -1,0 +1,15 @@
+[package]
+name = "mao-remote"
+description = "Data channel to SSH servers for Mao-Term's panels (files, monitor, agents)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+mao-sysmon.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

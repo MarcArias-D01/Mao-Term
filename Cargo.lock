@@ -1410,6 +1410,14 @@ name = "mao-input"
 version = "0.1.0"
 
 [[package]]
+name = "mao-remote"
+version = "0.1.0"
+dependencies = [
+ "mao-sysmon",
+ "tracing",
+]
+
+[[package]]
 name = "mao-render"
 version = "0.1.0"
 dependencies = [

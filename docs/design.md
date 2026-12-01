@@ -35,6 +35,7 @@ crates/
   mao-agents/     AI agent session detection
   mao-sysmon/     system metrics sampling
   mao-ssh/        SSH hosts from ~/.ssh/config + known_hosts (read-only, ADR 0008)
+  mao-remote/     data channel to SSH servers for the panels (ADR 0009)
   mao-config/     config, themes, keybindings, per-OS paths
 shell-integration/
   mao.ps1  mao.bash  mao.zsh  mao.fish
@@ -45,7 +46,7 @@ Dependency rules:
 - `mao-app` depends on everything; **no crate depends on `mao-app`**.
 - `mao-render` knows nothing about terminals or widgets. It draws **grids** of resolved cells (one per pane, keyed by `GridId`, each with its own per-row caches and clip rect) and a **UI layer** (`UiFrame`: rects + cached text labels) on top.
 - `mao-ui` holds pure UI logic (geometry, split tree, focus navigation, fuzzy search); it does not touch wgpu. `mao-app` turns it into a `UiFrame` (`chrome.rs`).
-- Domain crates (`terminal`, `complete`, `fs`, `docs`, `agents`, `sysmon`, `ssh`) don't depend on `render` or `ui` → testable without a GPU.
+- Domain crates (`terminal`, `complete`, `fs`, `docs`, `agents`, `sysmon`, `ssh`, `remote`) don't depend on `render` or `ui` → testable without a GPU.
 
 ## Window structure
 

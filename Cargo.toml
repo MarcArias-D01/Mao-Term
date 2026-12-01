@@ -17,6 +17,7 @@ mao-config = { path = "crates/mao-config" }
 mao-docs = { path = "crates/mao-docs" }
 mao-fs = { path = "crates/mao-fs" }
 mao-input = { path = "crates/mao-input" }
+mao-remote = { path = "crates/mao-remote" }
 mao-render = { path = "crates/mao-render" }
 mao-ssh = { path = "crates/mao-ssh" }
 mao-sysmon = { path = "crates/mao-sysmon" }
