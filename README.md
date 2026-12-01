@@ -161,4 +161,11 @@ Architecture, specs and decisions are in [`docs/`](docs/README.md). Coding agent
 
 ## License
 
-MIT or Apache-2.0, at your option.
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in Mao-Term, as defined in the Apache-2.0 license, is dual-licensed as above, without any additional terms or conditions.
