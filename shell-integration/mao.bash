@@ -1,7 +1,7 @@
 # Mao-Term shell integration for bash. Loaded with `bash --rcfile <this file>`.
 # Emits OSC 133 (prompt / command marks) and OSC 7 (current directory),
 # and defines `mao open <file>` (OSC 7770) to show a file in Mao-Term's viewer.
-# See docs/specs/shell-integration.md. Status: untested on Linux.
+# See docs/specs/shell-integration.md. Status: tested on Linux (bash 5.3).
 
 if [ -n "${__MAO_TERM-}" ]; then return; fi
 __MAO_TERM=1
@@ -30,10 +30,16 @@ __mao_precmd() {
 }
 
 # Re-wrap PS1 every time: prompt frameworks may rebuild it in PROMPT_COMMAND.
+# PS0 (bash >= 4.4) is printed after a command line is read and before it
+# runs, which gives the command-start mark (bash has no preexec hook).
 __mao_wrap_ps1() {
     case "$PS1" in
         *'133;B'*) ;;
         *) PS1='\[\e]133;A\a\]'"$PS1"'\[\e]133;B\a\]' ;;
+    esac
+    case "${PS0-}" in
+        *'133;C'*) ;;
+        *) PS0="${PS0-}"$'\e]133;C\a' ;;
     esac
 }
 

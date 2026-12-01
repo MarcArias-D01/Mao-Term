@@ -47,7 +47,7 @@ pub struct UiText {
     pub bold: bool,
     /// Use the terminal (monospace) font instead of the UI font.
     pub mono: bool,
-    /// Use the icon font (see [`crate::Renderer::has_icon_font`]).
+    /// Use the icon font (see [`crate::Renderer::icon_font`]).
     pub icon: bool,
     pub align: Align,
 }
@@ -132,13 +132,39 @@ const UI_FAMILIES: &[&str] = &[
     "DejaVu Sans",
 ];
 
-/// Icon fonts tried in order (Windows 10/11 ship them).
-const ICON_FAMILIES: &[&str] = &["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+/// Segoe icon fonts tried in order (Windows 10/11 ship them).
+const SEGOE_ICON_FAMILIES: &[&str] = &["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+
+/// The icon font the UI draws with; each has its own code points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconFont {
+    /// Segoe Fluent Icons / MDL2 Assets (Windows).
+    Segoe,
+    /// A Nerd Fonts build (Codicons), common on Linux.
+    Nerd,
+    /// None installed: plain Unicode symbols.
+    None,
+}
+
+/// How good a Nerd Fonts family is for UI icons (lower is better): the
+/// symbols-only build, then full-size icons, then single-cell (Mono) ones.
+fn nerd_rank(name: &str) -> Option<u8> {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "symbols nerd font" => Some(0),
+        "symbols nerd font mono" => Some(1),
+        _ if lower.ends_with(" nerd font") => Some(2),
+        _ if lower.ends_with(" nerd font propo") => Some(3),
+        _ if lower.ends_with(" nerd font mono") => Some(4),
+        _ => None,
+    }
+}
 
 pub(crate) struct UiLayer {
     cache: HashMap<u64, Cached>,
     family: Option<String>,
     icon_family: Option<String>,
+    icon_font: IconFont,
 }
 
 impl UiLayer {
@@ -154,15 +180,33 @@ impl UiLayer {
                 })
                 .map(|s| (*s).to_owned())
         };
+        let nerd = || {
+            font_system
+                .db()
+                .faces()
+                .flat_map(|f| f.families.iter().map(|(n, _)| n))
+                .filter_map(|n| nerd_rank(n).map(|r| (r, n)))
+                .min()
+                .map(|(_, n)| n.clone())
+        };
+        let (icon_family, icon_font) = if let Some(f) = find(SEGOE_ICON_FAMILIES) {
+            (Some(f), IconFont::Segoe)
+        } else if let Some(f) = nerd() {
+            (Some(f), IconFont::Nerd)
+        } else {
+            (None, IconFont::None)
+        };
+        tracing::debug!(?icon_font, family = ?icon_family, "UI icon font");
         Self {
             cache: HashMap::new(),
             family: find(UI_FAMILIES),
-            icon_family: find(ICON_FAMILIES),
+            icon_family,
+            icon_font,
         }
     }
 
-    pub(crate) fn has_icon_font(&self) -> bool {
-        self.icon_family.is_some()
+    pub(crate) fn icon_font(&self) -> IconFont {
+        self.icon_font
     }
 
     /// Shapes changed labels and appends every layer's rectangles to `quads`,
@@ -283,5 +327,19 @@ impl UiLayer {
                 custom_glyphs: &[],
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nerd_rank;
+
+    #[test]
+    fn nerd_fonts_ranked_symbols_first_mono_last() {
+        assert_eq!(nerd_rank("Symbols Nerd Font"), Some(0));
+        assert!(nerd_rank("JetBrainsMono Nerd Font") < nerd_rank("JetBrainsMono Nerd Font Mono"));
+        assert!(nerd_rank("JetBrainsMono Nerd Font Propo").is_some());
+        assert_eq!(nerd_rank("JetBrains Mono"), None);
+        assert_eq!(nerd_rank("Segoe Fluent Icons"), None);
     }
 }

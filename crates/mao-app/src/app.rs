@@ -2659,7 +2659,7 @@ impl Win {
                 window_focused: self.focused,
                 menu,
                 sidebar: &self.sidebar,
-                icons: self.renderer.has_icon_font(),
+                icons: self.renderer.icon_font(),
                 context: self.context.as_ref(),
                 drag: drag_label
                     .as_deref()

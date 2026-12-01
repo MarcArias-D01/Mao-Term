@@ -40,6 +40,7 @@ enum ShellState { Unknown, Prompt, Input, Running { started: Instant }, Finished
 ```
 
 - `alacritty_terminal` doesn't directly expose unknown OSCs → intercept on the I/O thread (light pre-scan of the stream or wrapping the parser's `Perform`). Decide in M3 and document.
+- Where each script emits the marks: pwsh and bash wrap the prompt (`PS1`) for A/B; bash uses `PS0` (bash ≥ 4.4) for C since it has no preexec hook. zsh emits A in `precmd` and B from a `zle-line-init` hook (`add-zle-hook-widget`), because themes like powerlevel10k rebuild `PROMPT` in a precmd hook forced to run last, which drops marks embedded in `PS1`; zsh < 5.3 falls back to wrapping `PS1`.
 - cwd fallback without integration: Linux `/proc/<pid>/cwd` of the foreground process; Windows has no reliable method → no cwd.
 
 ## Performance
@@ -49,7 +50,7 @@ enum ShellState { Unknown, Prompt, Input, Running { started: Instant }, Finished
 
 ## Acceptance criteria
 
-- [ ] In pwsh, bash, zsh and fish: correct Prompt/Input/Running/Finished states, including Ctrl+C.
+- [ ] In pwsh, bash, zsh and fish: correct Prompt/Input/Running/Finished states, including Ctrl+C. *(pwsh: Windows ✅; bash 5.3 and zsh + powerlevel10k: Linux ✅ for prompt/command/exit marks; fish pending.)*
 - [ ] cwd updates after `cd`, `pushd`, `z`/`zoxide`.
 - [ ] Paths with spaces, Unicode and Windows drives (`C:\…`) work (URL-encoding in OSC 7).
 - [ ] Custom prompts (oh-my-posh, starship) keep working.

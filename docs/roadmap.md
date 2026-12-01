@@ -33,7 +33,7 @@ Cold start (first launch after build) ~300–500 ms due to driver shader caches.
 - ⬜ Emoji with variation selectors (`🗂️` is measured 1 cell, drawn 2) and combining characters (dropped today).
 - ✅ Shell exit: shows the exit code; Enter restarts the shell, Esc closes the window.
 - ✅ Recover from GPU surface loss by recreating the surface (implemented; not exercised yet — hard to trigger on demand).
-- ⬜ Verify on Linux (X11 + Wayland).
+- 🟨 Verify on Linux: Wayland (Hyprland, Vulkan/NVIDIA) verified 2026-11-30 — rendering, tabs/splits, sidebar, document viewer, blur/transparency. X11 pending.
 
 **M1 measurements** (release, Windows 11, Intel Iris Xe, PowerShell 5.1, 1393×922 window):
 
@@ -43,6 +43,17 @@ Cold start (first launch after build) ~300–500 ms due to driver shader caches.
 | Idle CPU (15 s, after shell finished loading) | 0% (no thread ran) | ~0% ✅ |
 | `type` of a 19 MB file | 16.1 s — same as native conhost (16.3 s); ConPTY's conhost used 7.8 s CPU vs 4.3 s for Mao-Term | ≈ Alacritty ⚠️ bound by ConPTY |
 | Private memory after 10k lines of scrollback filled | ~118 MB | < 50 MB over baseline ✅ |
+
+**M1 measurements on Linux** (release, Arch Linux, Hyprland/Wayland, RTX 3060 Ti/Vulkan, zsh + powerlevel10k, 2026-11-30):
+
+| Metric | Result | Budget |
+|---|---|---|
+| Startup to shell spawned | 187–265 ms (GPU device 166–247 of it; window 2 · text pipeline 14 · shell spawn ~4) | < 200 ms ⚠️ (GPU init dominates) |
+| Idle CPU (after startup settles; 1 pane, and sidebar + doc + split) | 0 ticks in 20 s; main thread wakes ~1×/2 s with the mouse still (kitty: 100–250×/s) | ~0% ✅ |
+| Private memory: empty window → 10k lines of scrollback | 78 MB → 97 MB (+19 MB) | < 50 MB over baseline ✅ |
+| `cat` of a 108 MB file (1.4M lines with SGR colors) | 1.49 s (PTY reader 1.36 s CPU, main thread 0.5 s); kitty 0.51: 1.46 s; memory flat | ≈ Alacritty ±25% ✅ (vs kitty) |
+
+Also checked on Linux: htop, nvim and btop (alternate screen, colors, Nerd icons), box drawing/blocks, bold/italic/underline/strike, 256/truecolor, emoji, `mao open`, settings screen, system monitor and agents panels. The default font now also matches Nerd Fonts builds (`JetBrainsMono Nerd Font Mono`), the usual install on Linux.
 
 Next steps for startup: create the GPU device in parallel with window creation and shell spawn; cache compiled pipelines. Next step for throughput: evaluate shipping the newer `conpty.dll`/`OpenConsole.exe` from Windows Terminal (as WezTerm does).
 
@@ -59,7 +70,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 ## M3 — Shell integration + autocomplete 🟨
 
 - ✅ OSC 133/7 scanner in front of the parser (`ScanningPty`); ConPTY passes the sequences through (end-to-end test).
-- ✅ Automatic injection without touching dotfiles. PowerShell 5.1/7 validated on Windows; bash/zsh/fish scripts written but **untested** (need Linux).
+- ✅ Automatic injection without touching dotfiles. PowerShell 5.1/7 validated on Windows; bash and zsh validated on Linux (A/B/C/D, exit codes, OSC 7); fish written but **untested**.
 - ✅ Native prompt editor drawn over the grid where the prompt ends: word/selection editing, undo, emacs keys, syntax highlighting, history Up/Down filtered by prefix.
 - ✅ Ghost text from history (cwd-aware), accept with →/End (Ctrl+→ one word); imports PSReadLine/bash/zsh history.
 - ✅ Tab completion menu: commands (specs, history, `PATH`), subcommands and options (git, cargo, npm, docker, winget, cd…), paths (quoted per shell), git branches read from `.git`.
@@ -68,11 +79,11 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ⬜ Multi-line input (Shift+Enter), `Ctrl+R` history search, click to move the caret.
 - ⬜ Completion on a worker thread (today: synchronous local reads; network paths are skipped).
 - ⬜ Shell aliases/functions as completion candidates; importer for Fig specs.
-- ⬜ Verify bash/zsh/fish on Linux.
+- 🟨 Verify bash/zsh/fish on Linux: bash and zsh ✅ (fixed: bash never sent `133;C` → now via `PS0`; zsh lost the prompt marks after the first command with powerlevel10k → now emitted from precmd + `zle-line-init`). fish ⬜.
 
 ## M4 — Sidebar + file tree 🟨
 
-- ✅ Panel buttons (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons with plain fallbacks) — since the pre-M7 polish, small rounded buttons in the full-width tab bar instead of a left activity bar — and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
+- ✅ Panel buttons (Files, Agents, Monitor, Settings; Segoe Fluent/MDL2 icons on Windows, Nerd Fonts Codicons when a Nerd Font is installed (Linux), plain symbols otherwise) — since the pre-M7 polish, small rounded buttons in the full-width tab bar instead of a left activity bar — and collapsible, resizable sidebar (`Ctrl+Shift+B`, `Ctrl+Shift+1/2/3`).
 - ✅ `mao-fs`: listing on a worker thread, `.gitignore`-aware (toggle from the palette), natural sort, watchers only on visible folders with debounced re-listing. Closed sidebar = no threads, no watchers (measured: idle CPU 0%, +2 threads only while open).
 - ✅ Tree follows the focused pane's cwd; lazy expansion, keyboard navigation (arrows, Enter, `Ctrl+Enter` = cd/insert path, type-ahead), mouse wheel, scrollbar.
 - ✅ Actions: click previews a file in the document viewer, double click opens it (folders: `cd`), drag onto a terminal inserts the path (relative to the shell's folder when possible), context menu (open, open with default app, cd here, open in new tab, insert/copy path, copy relative path, reveal in file explorer).

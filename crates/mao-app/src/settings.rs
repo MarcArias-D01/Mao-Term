@@ -97,7 +97,7 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
     } else {
         "Started solid: restart Mao-Term after lowering it to see the glass."
     };
-    vec![
+    let mut entries = vec![
         Entry::Header("APPEARANCE"),
         row(
             Key::Theme,
@@ -223,7 +223,12 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
             "Drop .toml theme files here.",
             Control::Button("Open folder".into()),
         ),
-    ]
+    ];
+    // Acrylic/Mica are Windows 11 materials; elsewhere the compositor owns blur.
+    if !cfg!(windows) {
+        entries.retain(|e| !matches!(e, Entry::Row(r) if r.key == Key::Backdrop));
+    }
+    entries
 }
 
 impl Row {
@@ -454,8 +459,13 @@ mod tests {
         );
         assert_eq!(size.slide_to(0.0), Some(Change::FontSize(8.0)));
         assert_eq!(size.slide_to(1.0), Some(Change::FontSize(28.0)));
-        let backdrop = rows.iter().find(|r| r.key == Key::Backdrop).unwrap();
-        assert_eq!(backdrop.choose(1), Some(Change::Backdrop(Backdrop::Mica)));
+        let backdrop = rows.iter().find(|r| r.key == Key::Backdrop);
+        if cfg!(windows) {
+            let backdrop = backdrop.unwrap();
+            assert_eq!(backdrop.choose(1), Some(Change::Backdrop(Backdrop::Mica)));
+        } else {
+            assert!(backdrop.is_none(), "glass effect is Windows-only");
+        }
         let editor = rows.iter().find(|r| r.key == Key::Editor).unwrap();
         assert_eq!(editor.activate(), Some(Change::Editor(false)));
         let theme = rows.iter().find(|r| r.key == Key::Theme).unwrap();

@@ -16,7 +16,7 @@ use glyphon::{Cache, FontSystem, Resolution, SwashCache, TextAtlas, TextRenderer
 pub use color::srgb_to_linear;
 pub use grid::{CellMetrics, CellStyle, Cursor, CursorShape, FontLoader, GridCell, Rgb8};
 pub use image::{ImageData, ImageDraw, ImageId};
-pub use ui::{Align, UiFrame, UiRect, UiText};
+pub use ui::{Align, IconFont, UiFrame, UiRect, UiText};
 
 /// Identifies a terminal grid (one per pane).
 pub type GridId = u64;
@@ -307,9 +307,9 @@ impl Renderer {
         self.opacity
     }
 
-    /// Whether an icon font is installed (otherwise use plain-symbol fallbacks).
-    pub fn has_icon_font(&self) -> bool {
-        self.text.ui.has_icon_font()
+    /// Which icon font the UI can use (plain-symbol fallbacks when none).
+    pub fn icon_font(&self) -> IconFont {
+        self.text.ui.icon_font()
     }
 
     pub fn cell_metrics(&self) -> CellMetrics {

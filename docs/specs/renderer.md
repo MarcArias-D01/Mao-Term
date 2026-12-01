@@ -47,6 +47,6 @@ Draw the terminal and UI on the GPU with minimal latency and zero cost when noth
 
 ## Open questions
 
-- Default font? (candidates: JetBrains Mono, Cascadia Code — both OFL). Today: the configured family, falling back to installed monospace fonts (Cascadia Mono on Windows 11).
+- Default font? (candidates: JetBrains Mono, Cascadia Code — both OFL). Today: the configured family, falling back to installed monospace fonts (Cascadia Mono on Windows 11). Each candidate also matches its Nerd Fonts build (`<NameWithoutSpaces> Nerd Font Mono`, then `… Nerd Font`), since on Linux that is often the only one installed.
 - Color emoji: Segoe UI Emoji (COLR) renders blank through glyphon/swash; needs investigation.
 - Subpixel (ClearType) or grayscale-only antialiasing?
