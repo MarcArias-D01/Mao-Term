@@ -268,7 +268,7 @@ pub fn place(a: &Appearance, area: Rect, m: &Metrics, now: Instant) -> Placement
     }
 }
 
-const KEY_MASCOT: u64 = 24 << 48;
+const KEY_MASCOT: u64 = 25 << 48;
 
 /// Draws him (one rect per run of same-colored pixels) and his bubble.
 pub fn draw(
