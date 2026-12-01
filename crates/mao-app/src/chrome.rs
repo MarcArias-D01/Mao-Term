@@ -31,6 +31,8 @@ pub struct Metrics {
     pub row: f32,
     /// We draw the title bar: minimize/maximize/close live in the tab bar.
     pub window_buttons: bool,
+    /// The sidebar opens on the right, under the tab bar (else full height on the left).
+    pub sidebar_right: bool,
     /// Width of the invisible resize border (0 when maximized / system frame).
     pub resize_border: f32,
 }
@@ -48,6 +50,7 @@ impl Metrics {
             activity_button: px(28.0),
             row: px(24.0),
             window_buttons: false,
+            sidebar_right: false,
             resize_border: 0.0,
         }
     }
@@ -107,22 +110,36 @@ impl Layout {
         let full = Rect::new(0.0, 0.0, window.0 as f32, window.1 as f32);
         let (body, status) = full.split_bottom(m.status_bar);
 
-        // The sidebar runs the full height (top of the window to the status
-        // bar); the tab bar starts at its right edge. Panel and window buttons
-        // are right-aligned, so they stay put when the sidebar opens or closes.
-        let mut main = body;
-        let sidebar = sidebar_width.map(|w| {
-            let w = w.min((main.w - m.px(200.0)).max(0.0)).round();
-            let r = Rect::new(main.x, main.y, w, main.h);
-            main = Rect::new(r.right(), main.y, (main.w - w).max(0.0), main.h);
-            r
-        });
-        let (tab_bar, rest) = main.split_top(m.tab_bar);
+        // On the left, the sidebar runs the full height (top of the window to
+        // the status bar) and the tab bar starts at its right edge. On the
+        // right, it sits under a full-width tab bar. Either way the panel and
+        // window buttons are right-aligned in the tab bar, so they stay put
+        // when the sidebar opens or closes.
+        let fit = |w: f32, room: f32| w.min((room - m.px(200.0)).max(0.0)).round();
+        let (sidebar, tab_bar, content) = if m.sidebar_right {
+            let (tab_bar, rest) = body.split_top(m.tab_bar);
+            match sidebar_width.map(|w| fit(w, rest.w)) {
+                Some(w) => {
+                    let content = Rect::new(rest.x, rest.y, rest.w - w, rest.h);
+                    let sidebar = Rect::new(content.right(), rest.y, w, rest.h);
+                    (Some(sidebar), tab_bar, content)
+                }
+                None => (None, tab_bar, rest),
+            }
+        } else {
+            let mut main = body;
+            let sidebar = sidebar_width.map(|w| {
+                let r = Rect::new(main.x, main.y, fit(w, main.w), main.h);
+                main = Rect::new(r.right(), main.y, (main.w - r.w).max(0.0), main.h);
+                r
+            });
+            let (tab_bar, content) = main.split_top(m.tab_bar);
+            (sidebar, tab_bar, content)
+        };
         let sidebar_rows = sidebar.map_or_else(Rect::default, |r| {
             let (_, rows) = r.split_top(sidebar_header(m));
             rows
         });
-        let content = rest;
 
         let plus_w = m.tab_bar;
         let mut window_buttons = Vec::new();
@@ -523,12 +540,14 @@ pub fn hit_test(x: f32, y: f32, scene: &Scene<'_>) -> Hit {
     }
     if let Some(sb) = layout.sidebar {
         let grab = m.px(4.0);
-        if (x - sb.right()).abs() <= grab && y >= sb.y && y < sb.bottom() {
+        let edge = if m.sidebar_right { sb.x } else { sb.right() };
+        if (x - edge).abs() <= grab && y >= sb.y && y < sb.bottom() {
             return Hit::SidebarEdge;
         }
         if sb.contains(x, y) {
-            // Its top strip is part of the custom title bar: drag the window.
-            if m.window_buttons && y < sb.y + m.tab_bar {
+            // On the left, its top strip is part of the custom title bar: drag
+            // the window.
+            if m.window_buttons && !m.sidebar_right && y < sb.y + m.tab_bar {
                 return Hit::TitleBar;
             }
             if layout.sidebar_rows.contains(x, y) {
@@ -923,7 +942,12 @@ fn draw_sidebar(ui: &mut UiFrame, s: &DrawState<'_>, r: Rect) -> PanelHits {
     } else {
         c.divider
     };
-    ui.rect(r.right() - m.gap, r.y, m.gap, r.h, edge);
+    let edge_x = if m.sidebar_right {
+        r.x
+    } else {
+        r.right() - m.gap
+    };
+    ui.rect(edge_x, r.y, m.gap, r.h, edge);
 
     let pad = m.px(14.0);
     let title = match s.sidebar.panel {
@@ -2116,6 +2140,38 @@ mod tests {
         assert_eq!(with_sidebar.content, Rect::new(250.0, 36.0, 750.0, 540.0));
         // The buttons don't move when the sidebar opens.
         assert_eq!(with_sidebar.activity_buttons, l.activity_buttons);
+    }
+
+    #[test]
+    fn sidebar_on_the_right_sits_under_the_tab_bar() {
+        let mut m = Metrics::new(1.0, 8.0);
+        m.sidebar_right = true;
+        let closed = Layout::new((1000, 600), &m, 1, None);
+        assert_eq!(closed.content, Rect::new(0.0, 36.0, 1000.0, 540.0));
+        let l = Layout::new((1000, 600), &m, 1, Some(250.0));
+        assert_eq!(l.sidebar, Some(Rect::new(750.0, 36.0, 250.0, 540.0)));
+        assert_eq!(l.tab_bar, Rect::new(0.0, 0.0, 1000.0, 36.0));
+        assert_eq!(l.content, Rect::new(0.0, 36.0, 750.0, 540.0));
+        assert_eq!(l.activity_buttons, closed.activity_buttons);
+        // The resize grip is its left edge.
+        let (ws, sidebar, panel_hits) = (
+            Workspace::default(),
+            Sidebar::default(),
+            PanelHits::default(),
+        );
+        let scene = Scene {
+            layout: &l,
+            metrics: &m,
+            workspace: &ws,
+            palette: None,
+            context: None,
+            sidebar: &sidebar,
+            panel_hits: &panel_hits,
+            settings: None,
+            mascot: None,
+        };
+        assert_eq!(hit_test(751.0, 300.0, &scene), Hit::SidebarEdge);
+        assert_eq!(hit_test(1000.0 - 1.0, 300.0, &scene), Hit::Sidebar);
     }
 
     #[test]

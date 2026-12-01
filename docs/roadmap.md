@@ -128,6 +128,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Maō, the mascot ([spec](specs/mascot.md)): peeks out when a command of ≥ 10 s finishes (✓/✗, duration, exit code, tab), quips for `rm -rf`/`git push --force`/`sudo`, *Summon Maō* in the palette; Settings toggle; `mao oni [--ascii] [message]` prints him in the terminal, with a speech bubble. Timer only while he is out (idle CPU 0%).
 - ✅ App icon ([ADR 0006](decisions/0006-app-icon.md)): grey pixel-art terminal tile with Maō's horns and `>_`; in the exe, title bar, taskbar and Alt+Tab.
 - ✅ Sidebar runs the full window height; the tab bar starts at its right edge.
+- ✅ Sidebar on the right as an option (`[sidebar] position`, Settings); fixed resizing by drag (it jumped back since the full-height layout).
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
 - ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).

@@ -129,6 +129,8 @@ struct Win {
     pending_open: Option<PathBuf>,
     /// We draw the title bar (window has no OS decorations).
     custom_frame: bool,
+    /// The sidebar opens on the right (`[sidebar] position`).
+    sidebar_right: bool,
     /// The settings screen, when open, and what it shows.
     settings: Option<crate::settings::SettingsView>,
     settings_entries: Vec<crate::settings::Entry>,
@@ -324,6 +326,7 @@ impl App {
             images: Vec::new(),
             pending_open: None,
             custom_frame,
+            sidebar_right: self.config.sidebar.position == mao_config::SidebarPosition::Right,
             settings: None,
             settings_entries: Vec::new(),
             settings_change: None,
@@ -640,6 +643,7 @@ impl Win {
     fn make_metrics(&self, padding: f32) -> Metrics {
         let mut m = Metrics::new(self.scale, padding);
         m.window_buttons = self.custom_frame;
+        m.sidebar_right = self.sidebar_right;
         m.resize_border = if self.custom_frame && !self.window.is_maximized() {
             m.px(5.0)
         } else {
@@ -1752,7 +1756,12 @@ impl Win {
             // Measured from the sidebar's fixed side (the window edge), never
             // from something that moves as it resizes.
             if let Some(sb) = self.layout.sidebar {
-                let px = pos.x as f32 - sb.x;
+                let x = pos.x as f32;
+                let px = if self.sidebar_right {
+                    sb.right() - x
+                } else {
+                    x - sb.x
+                };
                 self.sidebar.width =
                     (px / self.scale).clamp(crate::sidebar::MIN_WIDTH, crate::sidebar::MAX_WIDTH);
                 self.relayout(config.terminal.padding);
@@ -2915,6 +2924,13 @@ impl App {
                     "inline"
                 };
                 save("input", "position", Value::Str(name.into()));
+            }
+            Change::SidebarPosition(p) => {
+                config.sidebar.position = p;
+                w.sidebar_right = p == mao_config::SidebarPosition::Right;
+                w.relayout(config.terminal.padding);
+                let name = if w.sidebar_right { "right" } else { "left" };
+                save("sidebar", "position", Value::Str(name.into()));
             }
             Change::Editor(on) => {
                 config.input.editor = on;

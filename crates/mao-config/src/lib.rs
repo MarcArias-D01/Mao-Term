@@ -49,6 +49,7 @@ pub struct Config {
     pub input: InputConfig,
     pub agents: AgentsConfig,
     pub mascot: MascotConfig,
+    pub sidebar: SidebarConfig,
     /// The resolved colors (theme + overrides), filled in when loading.
     #[serde(skip)]
     pub palette: ThemeConfig,
@@ -244,6 +245,24 @@ impl Default for MascotConfig {
             min_seconds: 10.0,
         }
     }
+}
+
+/// The side panels: files, agents, system monitor (docs/specs/workspace-layout.md).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SidebarConfig {
+    /// Which side of the window the sidebar opens on.
+    pub position: SidebarPosition,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarPosition {
+    /// Full height, beside the tab bar.
+    #[default]
+    Left,
+    /// Under the tab bar, so the panel and window buttons stay put.
+    Right,
 }
 
 /// The agents panel (docs/specs/agents-panel.md).
@@ -458,6 +477,9 @@ pub const CONFIG_TEMPLATE: &str = r##"# Mao-Term configuration. Every value belo
 # suggestions = true          # history ghost text
 # position = "bottom"         # "bottom" (input box under the output, like Warp) or "inline"
 
+# [sidebar]
+# position = "left"           # "left" (full height) or "right" (under the tab bar)
+
 # [mascot]
 # enabled = true              # Maō peeks out when a long command finishes
 # min_seconds = 10.0          # shorter commands don't call him
@@ -498,6 +520,14 @@ pub fn config_file_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_position_parses() {
+        let config = Config::from_toml("[sidebar]\nposition = \"right\"").unwrap();
+        assert_eq!(config.sidebar.position, SidebarPosition::Right);
+        assert_eq!(Config::default().sidebar.position, SidebarPosition::Left);
+        assert!(Config::from_toml("[sidebar]\nposition = \"top\"").is_err());
+    }
 
     #[test]
     fn empty_file_is_default() {

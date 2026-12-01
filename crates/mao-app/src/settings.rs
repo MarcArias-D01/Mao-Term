@@ -1,7 +1,7 @@
 //! The settings screen: a modal card with live controls. Every change is
 //! applied at once and written to `config.toml` (comments preserved).
 
-use mao_config::{Backdrop, Config, Decorations, InputPosition};
+use mao_config::{Backdrop, Config, Decorations, InputPosition, SidebarPosition};
 use mao_ui::Rect;
 
 use crate::chrome::Metrics;
@@ -15,6 +15,7 @@ pub enum Key {
     Tint,
     Backdrop,
     TitleBar,
+    Sidebar,
     InputPosition,
     Editor,
     Suggestions,
@@ -66,6 +67,7 @@ pub enum Change {
     Tint(f32),
     Backdrop(Backdrop),
     TitleBar(Decorations),
+    SidebarPosition(SidebarPosition),
     InputPosition(InputPosition),
     Editor(bool),
     Suggestions(bool),
@@ -78,6 +80,7 @@ pub enum Change {
 const BACKDROPS: &[&str] = &["Acrylic", "Mica", "None"];
 const TITLE_BARS: &[&str] = &["Custom", "System"];
 const POSITIONS: &[&str] = &["Bottom", "Inline"];
+const SIDES: &[&str] = &["Left", "Right"];
 
 /// What the screen shows for the current configuration.
 pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<Entry> {
@@ -170,6 +173,15 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
                 selected: usize::from(config.window.decorations == Decorations::System),
             },
         ),
+        row(
+            Key::Sidebar,
+            "Sidebar",
+            "Side of the window for the files, agents and monitor panels.",
+            Control::Choice {
+                options: SIDES,
+                selected: usize::from(config.sidebar.position == SidebarPosition::Right),
+            },
+        ),
         Entry::Header("TERMINAL"),
         row(
             Key::InputPosition,
@@ -240,6 +252,9 @@ impl Row {
             Key::TitleBar => {
                 Change::TitleBar([Decorations::Custom, Decorations::System][choice.min(1)])
             }
+            Key::Sidebar => Change::SidebarPosition(
+                [SidebarPosition::Left, SidebarPosition::Right][choice.min(1)],
+            ),
             Key::InputPosition => {
                 Change::InputPosition([InputPosition::Bottom, InputPosition::Inline][choice.min(1)])
             }
