@@ -1,0 +1,15 @@
+[package]
+name = "mao-ssh"
+description = "Reads SSH hosts from the OpenSSH config and known_hosts for Mao-Term."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+directories.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

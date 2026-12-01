@@ -1422,6 +1422,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mao-ssh"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "tracing",
+]
+
+[[package]]
 name = "mao-sysmon"
 version = "0.1.0"
 dependencies = [
