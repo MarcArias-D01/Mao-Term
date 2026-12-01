@@ -446,9 +446,17 @@ const ASCII_ART: &str = r"        (              )
           '----''----'
 ";
 
+/// [`ASCII_ART`] with every line padded to the same width, so the shells can
+/// put the speech bubble of `mao oni <message>` right after it.
+#[cfg(test)]
+fn ascii_art() -> String {
+    let width = ASCII_ART.lines().map(str::len).max().unwrap_or(0);
+    ASCII_ART.lines().map(|l| format!("{l:width$}\n")).collect()
+}
+
 /// Maō as half-block cells with 24-bit color (two sprite rows per text line),
 /// for `mao oni`. SGR codes are only emitted when a color changes; every line
-/// ends with a reset and has no trailing blanks.
+/// ends with a reset and is padded with blanks to `W` columns (for the bubble).
 #[cfg(test)]
 fn ansi_art(mood: Mood) -> String {
     use std::fmt::Write;
@@ -492,6 +500,7 @@ fn ansi_art(mood: Mood) -> String {
         if cur != (None, None) {
             out.push_str("\x1b[0m");
         }
+        out.push_str(&" ".repeat(W - last.map_or(0, |l| l + 1)));
         out.push('\n');
     }
     out
@@ -506,10 +515,7 @@ mod tests {
     #[test]
     fn oni_art_files_are_up_to_date() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shell-integration");
-        for (name, art) in [
-            ("oni.ans", ansi_art(Mood::Idle)),
-            ("oni.txt", ASCII_ART.to_owned()),
-        ] {
+        for (name, art) in [("oni.ans", ansi_art(Mood::Idle)), ("oni.txt", ascii_art())] {
             let path = dir.join(name);
             if std::env::var_os("MAO_UPDATE_ART").is_some() {
                 std::fs::write(&path, &art).unwrap();
@@ -523,10 +529,30 @@ mod tests {
     }
 
     #[test]
-    fn ansi_art_is_compact() {
+    fn art_is_compact_and_fixed_width() {
         let art = ansi_art(Mood::Idle);
         assert_eq!(art.lines().count(), H / 2);
-        assert!(art.lines().all(|l| !l.ends_with(' ')));
+        // Visible columns: SGR sequences (`ESC [ … m`) take none.
+        let visible = |l: &str| {
+            let mut esc = false;
+            l.chars()
+                .filter(|&c| match c {
+                    '\x1b' => {
+                        esc = true;
+                        false
+                    }
+                    'm' if esc => {
+                        esc = false;
+                        false
+                    }
+                    _ => !esc,
+                })
+                .count()
+        };
+        assert!(art.lines().all(|l| visible(l) == W));
+        let ascii = ascii_art();
+        let width = ascii.lines().next().map_or(0, str::len);
+        assert!(width > 0 && ascii.lines().all(|l| l.len() == width));
         assert!(art.len() < 12_000, "{} bytes", art.len());
     }
 

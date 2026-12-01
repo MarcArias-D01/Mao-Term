@@ -39,14 +39,76 @@ if [[ -z "${__MAO_TERM-}" ]]; then
 
     __mao_preexec() { printf '\e]133;C\a'; }
 
+    # __mao_oni <ascii 0|1> <text>: Maō's art (oni.ans / oni.txt, lines padded
+    # to one width) with the text in a speech bubble beside his face.
+    __mao_oni() {
+        # Declare everything once: a bare `local x` of a set x prints it in zsh.
+        local ascii=$1 text=$2 file=$MAO_INTEGRATION_DIR/oni.ans max=40 offset=8
+        local row para cur w l side pad bar width=0 i j maxlines
+        local -a rows lines words bubble
+        if [[ $ascii == 1 ]]; then file=$MAO_INTEGRATION_DIR/oni.txt; offset=7; fi
+        if [[ -z "${text//[[:space:]]/}" ]]; then cat -- "$file"; return; fi
+
+        while IFS= read -r row; do rows+=("$row"); done < "$file"
+        maxlines=$(( ${#rows} - offset - 2 ))
+
+        # Word wrap; words longer than the bubble are cut.
+        for para in "${(@f)text}"; do
+            cur=
+            words=(${=para})
+            for w in $words; do
+                while (( ${#w} > max )); do
+                    if [[ -n $cur ]]; then lines+=("$cur"); cur=; fi
+                    lines+=("${w[1,max]}"); w=${w[max+1,-1]}
+                done
+                if [[ -z $cur ]]; then cur=$w
+                elif (( ${#cur} + 1 + ${#w} <= max )); then cur+=" $w"
+                else lines+=("$cur"); cur=$w; fi
+            done
+            lines+=("$cur")
+        done
+
+        local h=─ v=│ tl=╭ tr=╮ bl=╰ br=╯ tail=◀ ell=…
+        if [[ $ascii == 1 ]]; then h=-; v='|'; tl=.; tr=.; bl="'"; br="'"; tail='<'; ell=...; fi
+        if (( ${#lines} > maxlines )); then
+            lines=("${(@)lines[1,maxlines]}")
+            lines[maxlines]="${lines[maxlines][1,max-${#ell}]}$ell"
+        fi
+
+        for l in "${lines[@]}"; do if (( ${#l} > width )); then width=${#l}; fi; done
+        printf -v bar '%*s' $(( width + 2 )) ''
+        bar=${bar// /$h}
+        bubble=(" $tl$bar$tr")
+        for (( i = 1; i <= ${#lines}; i++ )); do
+            side=$v
+            if (( i == 1 )); then side=$tail; fi
+            printf -v pad '%*s' $(( width - ${#lines[i]} )) ''
+            bubble+=(" $side ${lines[i]}$pad $v")
+        done
+        bubble+=(" $bl$bar$br")
+
+        for (( i = 1; i <= ${#rows}; i++ )); do
+            j=$(( i - offset ))
+            if (( j >= 1 && j <= ${#bubble} )); then
+                print -r -- "${rows[i]}${bubble[j]}"
+            else
+                print -r -- "${rows[i]}"
+            fi
+        done
+    }
+
     # `mao open <file>`: show a file in Mao-Term's document viewer.
-    # `mao oni [--ascii]`: print Maō (half blocks in 24-bit color, or plain ASCII).
+    # `mao oni [--ascii] [message]`: print Maō (half blocks in 24-bit color, or
+    # plain ASCII), saying the message in a speech bubble if there is one.
     mao() {
         if [[ "${1-}" == oni ]]; then
-            if [[ "${2-}" == --ascii ]]; then cat -- "$MAO_INTEGRATION_DIR/oni.txt"; else cat -- "$MAO_INTEGRATION_DIR/oni.ans"; fi
+            shift
+            local ascii=0
+            if [[ "${1-}" == --ascii ]]; then ascii=1; shift; fi
+            __mao_oni "$ascii" "$*"
             return
         fi
-        if [[ "${1-}" != open || -z "${2-}" ]]; then print 'usage: mao open <file> | mao oni [--ascii]'; return 2; fi
+        if [[ "${1-}" != open || -z "${2-}" ]]; then print 'usage: mao open <file> | mao oni [--ascii] [message]'; return 2; fi
         if [[ ! -e "$2" ]]; then print -u2 "mao: no such file: $2"; return 1; fi
         printf '\e]7770;open;file://%s%s\a' "$HOST" "$(__mao_urlencode "${2:A}")"
     }

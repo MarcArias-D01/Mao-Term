@@ -114,7 +114,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Glass look on Windows 11 (translucent background + Acrylic/Mica backdrop) and custom title bar (no OS caption; window buttons in the tab bar). Idle CPU still 0%.
 - ✅ Panel buttons moved from the left activity bar to the right end of the tab bar as small rounded buttons (renderer: rounded, antialiased UI rects).
 - ✅ Document header: *Preview \| Source* segmented control, *Wrap* toggle, *Default app ↗*, close button.
-- ✅ Maō, the mascot ([spec](specs/mascot.md)): peeks out when a command of ≥ 10 s finishes (✓/✗, duration, exit code, tab), quips for `rm -rf`/`git push --force`/`sudo`, *Summon Maō* in the palette; Settings toggle; `mao oni [--ascii]` prints him in the terminal. Timer only while he is out (idle CPU 0%).
+- ✅ Maō, the mascot ([spec](specs/mascot.md)): peeks out when a command of ≥ 10 s finishes (✓/✗, duration, exit code, tab), quips for `rm -rf`/`git push --force`/`sudo`, *Summon Maō* in the palette; Settings toggle; `mao oni [--ascii] [message]` prints him in the terminal, with a speech bubble. Timer only while he is out (idle CPU 0%).
 - ✅ App icon ([ADR 0006](decisions/0006-app-icon.md)): grey pixel-art terminal tile with Maō's horns and `>_`; in the exe, title bar, taskbar and Alt+Tab.
 - ✅ Sidebar runs the full window height; the tab bar starts at its right edge.
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.

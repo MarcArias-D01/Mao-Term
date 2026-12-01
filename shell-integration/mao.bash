@@ -39,14 +39,75 @@ __mao_wrap_ps1() {
 
 PROMPT_COMMAND="__mao_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND};__mao_wrap_ps1"
 
+# __mao_oni <ascii 0|1> <text>: Maō's art (oni.ans / oni.txt, lines padded to
+# one width) with the text in a speech bubble beside his face.
+__mao_oni() {
+    local ascii=$1 text=$2 file=$MAO_INTEGRATION_DIR/oni.ans max=40 offset=8
+    if [ "$ascii" = 1 ]; then file=$MAO_INTEGRATION_DIR/oni.txt offset=7; fi
+    if [ -z "${text//[[:space:]]/}" ]; then cat -- "$file"; return; fi
+
+    local rows=() lines=() words=() bubble=() row para cur w l i j side pad bar width=0
+    while IFS= read -r row; do rows+=("$row"); done < "$file"
+    local maxlines=$(( ${#rows[@]} - offset - 2 ))
+
+    # Word wrap; words longer than the bubble are cut.
+    while IFS= read -r para; do
+        cur=
+        read -ra words <<< "$para"
+        for w in "${words[@]}"; do
+            while (( ${#w} > max )); do
+                if [ -n "$cur" ]; then lines+=("$cur"); cur=; fi
+                lines+=("${w:0:max}"); w=${w:max}
+            done
+            if [ -z "$cur" ]; then cur=$w
+            elif (( ${#cur} + 1 + ${#w} <= max )); then cur+=" $w"
+            else lines+=("$cur"); cur=$w; fi
+        done
+        lines+=("$cur")
+    done <<< "$text"
+
+    local h=─ v=│ tl=╭ tr=╮ bl=╰ br=╯ tail=◀ ell=…
+    if [ "$ascii" = 1 ]; then h=- v='|' tl=. tr=. bl="'" br="'" tail='<' ell=...; fi
+    if (( ${#lines[@]} > maxlines )); then
+        lines=("${lines[@]:0:maxlines}")
+        l=${lines[maxlines-1]}
+        lines[maxlines-1]="${l:0:max-${#ell}}$ell"
+    fi
+
+    for l in "${lines[@]}"; do if (( ${#l} > width )); then width=${#l}; fi; done
+    printf -v bar '%*s' $(( width + 2 )) ''
+    bar=${bar// /$h}
+    bubble=(" $tl$bar$tr")
+    for i in "${!lines[@]}"; do
+        side=$v
+        if (( i == 0 )); then side=$tail; fi
+        printf -v pad '%*s' $(( width - ${#lines[i]} )) ''
+        bubble+=(" $side ${lines[i]}$pad $v")
+    done
+    bubble+=(" $bl$bar$br")
+
+    for i in "${!rows[@]}"; do
+        j=$(( i - offset ))
+        if (( j >= 0 && j < ${#bubble[@]} )); then
+            printf '%s%s\n' "${rows[i]}" "${bubble[j]}"
+        else
+            printf '%s\n' "${rows[i]}"
+        fi
+    done
+}
+
 # `mao open <file>`: show a file in Mao-Term's document viewer.
-# `mao oni [--ascii]`: print Maō (half blocks in 24-bit color, or plain ASCII).
+# `mao oni [--ascii] [message]`: print Maō (half blocks in 24-bit color, or
+# plain ASCII), saying the message in a speech bubble if there is one.
 mao() {
     if [ "${1-}" = oni ]; then
-        if [ "${2-}" = --ascii ]; then cat -- "$MAO_INTEGRATION_DIR/oni.txt"; else cat -- "$MAO_INTEGRATION_DIR/oni.ans"; fi
+        shift
+        local ascii=0
+        if [ "${1-}" = --ascii ]; then ascii=1; shift; fi
+        __mao_oni "$ascii" "$*"
         return
     fi
-    if [ "${1-}" != open ] || [ -z "${2-}" ]; then echo 'usage: mao open <file> | mao oni [--ascii]'; return 2; fi
+    if [ "${1-}" != open ] || [ -z "${2-}" ]; then echo 'usage: mao open <file> | mao oni [--ascii] [message]'; return 2; fi
     if [ ! -e "$2" ]; then echo "mao: no such file: $2" >&2; return 1; fi
     local dir
     dir=$(cd -- "$(dirname -- "$2")" && pwd) || return 1
