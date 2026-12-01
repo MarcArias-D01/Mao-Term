@@ -25,7 +25,7 @@
 | [config-theming](specs/config-theming.md) | M0–M7 | In progress |
 | [mascot](specs/mascot.md) | Pre-M7 | Done (v1) |
 | [packaging](specs/packaging.md) | M7 | In progress |
-| [ssh-manager](specs/ssh-manager.md) | Pre-M7 | Approved |
+| [ssh-manager](specs/ssh-manager.md) | Pre-M7 | In progress |
 | [document-editing](specs/document-editing.md) | M5 (follow-up) | Approved |
 | [remote-sessions](specs/remote-sessions.md) | Post-M7 | Approved |
 

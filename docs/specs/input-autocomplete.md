@@ -27,7 +27,7 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
   1. History with *frecency*, prioritizing the current cwd.
   2. File system paths (relative to the pane's cwd).
   3. Command specs: subcommands, flags and arguments for `git`, `cargo`, `npm`/`pnpm`, `docker`, `kubectl`, `winget`, `apt`… defined in data files.
-  4. Dynamic: git branches, `package.json` scripts, `Cargo.toml` targets, environment variables.
+  4. Dynamic: git branches, SSH hosts (`ssh`, `scp`, `sftp`, `rsync`…; see [ssh-manager](ssh-manager.md)), `package.json` scripts, `Cargo.toml` targets, environment variables.
   5. `PATH` executables and shell aliases/functions (sent by the integration).
 
 ## Input position (ADR 0005)

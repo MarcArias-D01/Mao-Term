@@ -15,6 +15,10 @@ pub enum ArgKind {
     Dir,
     /// Git branches.
     Branch,
+    /// SSH hosts (`ssh`, `sftp`): only the first positional argument.
+    Host,
+    /// Local paths, or SSH hosts as `host:` (`scp`, `rsync`).
+    HostOrPath,
     /// Nothing worth completing.
     None,
 }
@@ -26,6 +30,9 @@ pub struct OptionSpec {
     pub names: Vec<String>,
     #[serde(default)]
     pub description: String,
+    /// The option takes a value (the next word): what to offer for it.
+    #[serde(default)]
+    pub value: Option<ArgKind>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +58,14 @@ impl Spec {
 
     pub fn subcommand(&self, word: &str) -> Option<&Spec> {
         self.subcommands.iter().find(|s| s.matches(word))
+    }
+
+    /// What the value of option `word` expects, if it takes one.
+    pub fn option_value(&self, word: &str) -> Option<ArgKind> {
+        self.options
+            .iter()
+            .find(|o| o.names.iter().any(|n| n == word))
+            .and_then(|o| o.value)
     }
 }
 
@@ -86,5 +101,9 @@ mod tests {
         );
         assert!(specs.iter().any(|s| s.name == "cargo"));
         assert!(specs.iter().any(|s| s.matches("Set-Location")));
+        let ssh = specs.iter().find(|s| s.name == "ssh").expect("ssh spec");
+        assert_eq!(ssh.args, ArgKind::Host);
+        assert_eq!(ssh.option_value("-i"), Some(ArgKind::Path));
+        assert_eq!(ssh.option_value("-J"), Some(ArgKind::Host));
     }
 }

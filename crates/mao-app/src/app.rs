@@ -60,6 +60,8 @@ pub enum UserEvent {
     Doc(Arc<mao_docs::Document>),
     /// A system sample (monitor and agents panels).
     Sys(Arc<mao_sysmon::Snapshot>),
+    /// SSH hosts from `~/.ssh` (loaded at startup and on every change).
+    Ssh(Vec<mao_ssh::Host>),
 }
 
 /// A tree entry being dragged (to drop its path on a terminal).
@@ -145,6 +147,10 @@ struct Win {
     theme_request: Option<(String, bool)>,
     /// System sampler; created when a panel first needs it.
     sampler: Option<mao_sysmon::Sampler>,
+    /// Keeps the SSH hosts fresh (`~/.ssh` watcher); `None` without a home dir.
+    _ssh: Option<mao_ssh::HostService>,
+    /// Latest SSH hosts (SSH panel, palette, completion).
+    ssh_hosts: Vec<mao_ssh::Host>,
     detectors: Arc<Vec<mao_agents::Detector>>,
     /// Clickable geometry of the sidebar panels (last frame).
     panel_hits: crate::panels::PanelHits,
@@ -334,6 +340,13 @@ impl App {
             title_click: None,
             theme_request: None,
             sampler: None,
+            _ssh: mao_ssh::ssh_dir().map(|dir| {
+                let proxy = self.proxy.clone();
+                mao_ssh::HostService::start(dir, move |hosts| {
+                    let _ = proxy.send_event(UserEvent::Ssh(hosts));
+                })
+            }),
+            ssh_hosts: Vec::new(),
             detectors: Arc::new(detectors(&self.config)),
             panel_hits: crate::panels::PanelHits::default(),
             mascot: crate::mascot::Mascot::default(),
@@ -2741,6 +2754,20 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Doc(doc) => w.on_document(doc),
             UserEvent::Sys(snap) => w.on_sample(snap),
+            UserEvent::Ssh(hosts) => {
+                tracing::debug!(count = hosts.len(), "SSH hosts loaded");
+                w.engine.set_ssh_hosts(
+                    hosts
+                        .iter()
+                        .map(|h| mao_complete::HostHint {
+                            alias: h.alias.clone(),
+                            detail: h.target(),
+                        })
+                        .collect(),
+                );
+                w.ssh_hosts = hosts;
+                w.window.request_redraw();
+            }
             UserEvent::Executables(names) => {
                 tracing::debug!(count = names.len(), "PATH executables scanned");
                 w.engine.set_executables(names);

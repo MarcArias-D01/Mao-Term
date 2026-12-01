@@ -1,6 +1,6 @@
 # Spec: SSH manager
 
-- **Status:** Approved
+- **Status:** In progress
 - **Milestone:** Pre-M7 polish
 - **Crates:** `mao-ssh` (new), `mao-complete`, `mao-app`
 - **Related:** [input-autocomplete](input-autocomplete.md), [workspace-layout](workspace-layout.md), [document-editing](document-editing.md), [remote-sessions](remote-sessions.md), [ADR 0008](../decisions/0008-ssh-config-source-of-truth.md)
@@ -91,9 +91,9 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
 
 ## Acceptance criteria
 
-- [ ] Hosts from `~/.ssh/config` and its `Include`s appear with `user@hostname:port`; `Host *` defaults applied; wildcard patterns not listed.
-- [ ] Unhashed `known_hosts` entries appear as known hosts; hashed ones are skipped.
-- [ ] `ssh we<Tab>` completes `web1`; `ssh root@we<Tab>` → `root@web1`; `scp f web<Tab>` → `web1:`.
+- [x] Hosts from `~/.ssh/config` and its `Include`s appear with `user@hostname:port`; `Host *` defaults applied; wildcard patterns not listed.
+- [x] Unhashed `known_hosts` entries appear as known hosts; hashed ones are skipped.
+- [x] `ssh we<Tab>` completes `web1`; `ssh root@we<Tab>` → `root@web1`; `scp f web<Tab>` → `web1:`.
 - [ ] Clicking a host opens a tab titled with its alias running `ssh <alias>`; after `exit` the local shell is back.
 - [ ] Saving `~/.ssh/config` (in Mao-Term or elsewhere) updates the panel and completion within 1 s.
 - [ ] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable.

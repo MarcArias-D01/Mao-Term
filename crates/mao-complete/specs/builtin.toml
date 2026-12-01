@@ -1,5 +1,6 @@
 # Built-in completion specs. Format: docs/specs/input-autocomplete.md.
-# args: any (default, offers paths) | path | dir | branch | none
+# args: any (default, offers paths) | path | dir | branch | host | hostorpath | none
+# option value = <same kinds>: the option takes the next word as its value.
 
 [[spec]]
 name = "cd"
@@ -552,3 +553,143 @@ args = "none"
 name = "show"
 description = "Show package details"
 args = "none"
+
+# ───────────────────────── ssh ─────────────────────────
+# Hosts come from ~/.ssh/config and known_hosts (docs/specs/ssh-manager.md).
+[[spec]]
+name = "ssh"
+description = "OpenSSH remote login"
+args = "host"
+[[spec.option]]
+names = ["-p"]
+description = "Port"
+value = "none"
+[[spec.option]]
+names = ["-i"]
+description = "Identity (private key) file"
+value = "path"
+[[spec.option]]
+names = ["-l"]
+description = "Login user"
+value = "none"
+[[spec.option]]
+names = ["-J"]
+description = "Jump host(s)"
+value = "host"
+[[spec.option]]
+names = ["-L"]
+description = "Local port forward [bind:]port:host:hostport"
+value = "none"
+[[spec.option]]
+names = ["-R"]
+description = "Remote port forward"
+value = "none"
+[[spec.option]]
+names = ["-D"]
+description = "Dynamic (SOCKS) forward on [bind:]port"
+value = "none"
+[[spec.option]]
+names = ["-F"]
+description = "Config file"
+value = "path"
+[[spec.option]]
+names = ["-o"]
+description = "Config option (Key=Value)"
+value = "none"
+[[spec.option]]
+names = ["-A"]
+description = "Forward the authentication agent"
+[[spec.option]]
+names = ["-X", "-Y"]
+description = "Forward X11 (-Y: trusted)"
+[[spec.option]]
+names = ["-N"]
+description = "No remote command (forwarding only)"
+[[spec.option]]
+names = ["-t"]
+description = "Force a pseudo-terminal"
+[[spec.option]]
+names = ["-v"]
+description = "Verbose (repeat for more)"
+[[spec.option]]
+names = ["-C"]
+description = "Compress"
+
+[[spec]]
+name = "sftp"
+description = "Secure file transfer"
+args = "host"
+[[spec.option]]
+names = ["-P"]
+description = "Port"
+value = "none"
+[[spec.option]]
+names = ["-i"]
+description = "Identity (private key) file"
+value = "path"
+[[spec.option]]
+names = ["-J"]
+description = "Jump host(s)"
+value = "host"
+
+[[spec]]
+name = "mosh"
+description = "Mobile shell"
+args = "host"
+
+[[spec]]
+name = "ssh-copy-id"
+description = "Install your public key on a host"
+args = "host"
+[[spec.option]]
+names = ["-i"]
+description = "Public key file"
+value = "path"
+[[spec.option]]
+names = ["-p"]
+description = "Port"
+value = "none"
+
+[[spec]]
+name = "scp"
+description = "Secure copy (host:path)"
+args = "hostorpath"
+[[spec.option]]
+names = ["-P"]
+description = "Port"
+value = "none"
+[[spec.option]]
+names = ["-i"]
+description = "Identity (private key) file"
+value = "path"
+[[spec.option]]
+names = ["-J"]
+description = "Jump host(s)"
+value = "host"
+[[spec.option]]
+names = ["-r"]
+description = "Copy directories recursively"
+
+[[spec]]
+name = "rsync"
+description = "Fast file sync (local or host:path)"
+args = "hostorpath"
+[[spec.option]]
+names = ["-a", "--archive"]
+description = "Archive mode"
+[[spec.option]]
+names = ["-v", "--verbose"]
+description = "Verbose"
+[[spec.option]]
+names = ["-z", "--compress"]
+description = "Compress during transfer"
+[[spec.option]]
+names = ["-e"]
+description = "Remote shell (e.g. \"ssh -p 2222\")"
+value = "none"
+[[spec.option]]
+names = ["--delete"]
+description = "Delete extraneous files on the receiver"
+[[spec.option]]
+names = ["-n", "--dry-run"]
+description = "Show what would be done"

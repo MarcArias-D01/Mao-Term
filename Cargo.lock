@@ -1349,6 +1349,7 @@ dependencies = [
  "mao-fs",
  "mao-input",
  "mao-render",
+ "mao-ssh",
  "mao-sysmon",
  "mao-terminal",
  "mao-ui",
@@ -1426,6 +1427,7 @@ name = "mao-ssh"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "notify",
  "tracing",
 ]
 

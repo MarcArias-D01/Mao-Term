@@ -1952,7 +1952,7 @@ fn draw_menu(ui: &mut UiFrame, s: &DrawState<'_>, v: &MenuView<'_>) {
         }
         let color = match item.kind {
             mao_complete::ItemKind::Directory => c.accent,
-            mao_complete::ItemKind::Branch => c.branch,
+            mao_complete::ItemKind::Branch | mao_complete::ItemKind::Host => c.branch,
             mao_complete::ItemKind::Option => c.option,
             _ => c.fg,
         };

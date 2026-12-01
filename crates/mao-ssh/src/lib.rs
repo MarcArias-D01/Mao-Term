@@ -5,10 +5,12 @@
 
 mod config;
 mod known_hosts;
+mod service;
 
 use std::path::{Path, PathBuf};
 
 pub use config::resolve;
+pub use service::HostService;
 
 /// Where a host comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 directories.workspace = true
+notify = "8.2"
 tracing.workspace = true
 
 [lints]

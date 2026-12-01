@@ -27,6 +27,15 @@ pub enum ItemKind {
     Directory,
     File,
     Branch,
+    Host,
+}
+
+/// An SSH host for completion (from `mao-ssh`, set by the app).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostHint {
+    pub alias: String,
+    /// e.g. `root@10.0.0.5:2222`.
+    pub detail: String,
 }
 
 /// One completion candidate.
@@ -78,6 +87,7 @@ pub struct Engine {
     pub history: History,
     specs: Vec<Spec>,
     executables: Vec<String>,
+    ssh_hosts: Vec<HostHint>,
 }
 
 impl Engine {
@@ -86,12 +96,18 @@ impl Engine {
             history,
             specs: spec::builtin(),
             executables: Vec::new(),
+            ssh_hosts: Vec::new(),
         }
     }
 
     /// Sets the `PATH` executables (scanned in the background).
     pub fn set_executables(&mut self, names: Vec<String>) {
         self.executables = names;
+    }
+
+    /// Sets the SSH hosts (loaded in the background from `~/.ssh`).
+    pub fn set_ssh_hosts(&mut self, hosts: Vec<HostHint>) {
+        self.ssh_hosts = hosts;
     }
 
     /// Ghost-text suggestion: what to append to `line` (from history).
@@ -196,17 +212,29 @@ impl Engine {
         token: &Token,
         req: Request<'_>,
     ) {
-        // Walk subcommands; stop at the first positional argument.
+        // Walk subcommands; stop at the first positional argument. Values of
+        // options that take one (`-p 2222`) are not positionals.
         let mut node = spec;
-        let mut positional = false;
+        let mut positionals = 0;
+        let mut value_of: Option<ArgKind> = None;
         for t in args {
+            if value_of.take().is_some() {
+                continue;
+            }
             if t.text.starts_with('-') {
+                value_of = node.option_value(&t.text);
                 continue;
             }
             match node.subcommand(&t.text) {
-                Some(sub) if !positional => node = sub,
-                _ => positional = true,
+                Some(sub) if positionals == 0 => node = sub,
+                _ => positionals += 1,
             }
+        }
+        let positional = positionals > 0;
+        // The token is an option's value: complete that, nothing else.
+        if let Some(kind) = value_of {
+            self.add_args(items, kind, 0, token, req);
+            return;
         }
 
         if token.text.starts_with('-') {
@@ -243,7 +271,31 @@ impl Engine {
             }
         }
 
-        match node.args {
+        self.add_args(items, node.args, positionals, token, req);
+    }
+
+    /// Candidates for a positional argument of `kind` (`index` = how many
+    /// positionals came before it).
+    fn add_args(
+        &self,
+        items: &mut Vec<Item>,
+        kind: ArgKind,
+        index: usize,
+        token: &Token,
+        req: Request<'_>,
+    ) {
+        match kind {
+            // After the host comes the remote command: nothing to offer.
+            ArgKind::Host if index == 0 => self.add_hosts(items, &token.text, ""),
+            ArgKind::Host => {}
+            ArgKind::HostOrPath => {
+                if !is_remote_path(&token.text) {
+                    self.add_paths(items, &token.text, req, false);
+                    if !token.text.contains(['/', '\\']) {
+                        self.add_hosts(items, &token.text, ":");
+                    }
+                }
+            }
             ArgKind::Branch => {
                 if let Some(cwd) = req.cwd {
                     items.extend(
@@ -267,6 +319,35 @@ impl Engine {
             ArgKind::Path | ArgKind::Any => self.add_paths(items, &token.text, req, false),
             ArgKind::None => {}
         }
+    }
+
+    /// SSH hosts matching `token`, keeping a `user@` prefix; `suffix` is
+    /// appended to the inserted text (`:` for scp/rsync).
+    fn add_hosts(&self, items: &mut Vec<Item>, token: &str, suffix: &str) {
+        let (user, prefix) = match token.rsplit_once('@') {
+            Some((user, rest)) => (Some(user), rest),
+            None => (None, token),
+        };
+        items.extend(
+            self.ssh_hosts
+                .iter()
+                .filter(|h| paths::starts_with(&h.alias, prefix))
+                .map(|h| {
+                    let mut insert = String::new();
+                    if let Some(user) = user {
+                        insert.push_str(user);
+                        insert.push('@');
+                    }
+                    insert.push_str(&h.alias);
+                    insert.push_str(suffix);
+                    Item {
+                        insert,
+                        label: h.alias.clone(),
+                        detail: h.detail.clone(),
+                        kind: ItemKind::Host,
+                    }
+                }),
+        );
     }
 
     fn add_paths(&self, items: &mut Vec<Item>, token: &str, req: Request<'_>, dirs_only: bool) {
@@ -298,6 +379,13 @@ impl Engine {
                 }),
         );
     }
+}
+
+/// `host:path` / `user@host:path` (not a Windows drive like `C:\x`).
+fn is_remote_path(token: &str) -> bool {
+    token
+        .split_once(':')
+        .is_some_and(|(host, _)| host.len() > 1 && !host.contains(['/', '\\']))
 }
 
 /// `C:\x\Git.EXE` → `git`.
@@ -382,6 +470,48 @@ mod tests {
         e.history.add("git push origin main", None);
         assert_eq!(e.inline("git pu", None).as_deref(), Some("sh origin main"));
         assert_eq!(e.inline("ls", None), None);
+    }
+
+    fn ssh_engine() -> Engine {
+        let mut e = engine();
+        e.set_ssh_hosts(vec![
+            HostHint {
+                alias: "web1".into(),
+                detail: "root@10.0.0.5".into(),
+            },
+            HostHint {
+                alias: "db".into(),
+                detail: "db.lan:2222".into(),
+            },
+        ]);
+        e
+    }
+
+    fn inserts(c: &Completions) -> Vec<&str> {
+        c.items.iter().map(|i| i.insert.as_str()).collect()
+    }
+
+    #[test]
+    fn ssh_hosts() {
+        let e = ssh_engine();
+        assert_eq!(inserts(&e.complete(req("ssh we"))), ["web1"]);
+        assert_eq!(inserts(&e.complete(req("ssh root@we"))), ["root@web1"]);
+        assert_eq!(inserts(&e.complete(req("ssh -p 2222 d"))), ["db"]);
+        assert_eq!(inserts(&e.complete(req("ssh -J w"))), ["web1"]);
+        // After the host comes the remote command.
+        assert!(e.complete(req("ssh web1 ")).items.is_empty());
+        assert_eq!(inserts(&e.complete(req("sftp d"))), ["db"]);
+    }
+
+    #[test]
+    fn scp_hosts_and_remote_paths() {
+        let e = ssh_engine();
+        assert_eq!(inserts(&e.complete(req("scp file we"))), ["web1:"]);
+        assert_eq!(inserts(&e.complete(req("rsync -av u@d"))), ["u@db:"]);
+        assert!(e.complete(req("scp web1:/etc/")).items.is_empty());
+        assert!(is_remote_path("web1:/x"));
+        assert!(!is_remote_path("C:\\x"));
+        assert!(!is_remote_path("./a:b"));
     }
 
     #[test]
