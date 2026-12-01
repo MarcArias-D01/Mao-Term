@@ -63,7 +63,7 @@ No runtime cost: one Win32 call at startup on Windows; a window attribute on Lin
 - [ ] The window groups with its pinned Start-menu shortcut in the taskbar (manual check).
 - [ ] `.deb` installs on Ubuntu 22.04+ and the launcher shows Mao-Term with its icon.
 - [x] AppImage starts on a desktop distro without installing anything (verified: Arch, Wayland, 9.4 MB, 0.1.0).
-- [ ] A `v*` tag produces a draft release with the three packages and `SHA256SUMS`.
+- [x] A `v*` tag produces a draft release with the three packages and `SHA256SUMS` (verified: v1.0.0).
 
 ## Open questions
 
