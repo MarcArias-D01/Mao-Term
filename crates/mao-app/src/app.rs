@@ -1749,10 +1749,14 @@ impl Win {
             return;
         }
         if self.sidebar_resize {
-            let x = pos.x as f32 - self.layout.tab_bar.x;
-            self.sidebar.width =
-                (x / self.scale).clamp(crate::sidebar::MIN_WIDTH, crate::sidebar::MAX_WIDTH);
-            self.relayout(config.terminal.padding);
+            // Measured from the sidebar's fixed side (the window edge), never
+            // from something that moves as it resizes.
+            if let Some(sb) = self.layout.sidebar {
+                let px = pos.x as f32 - sb.x;
+                self.sidebar.width =
+                    (px / self.scale).clamp(crate::sidebar::MIN_WIDTH, crate::sidebar::MAX_WIDTH);
+                self.relayout(config.terminal.padding);
+            }
             return;
         }
         if let Some(drag) = self.tree_drag.as_mut() {
