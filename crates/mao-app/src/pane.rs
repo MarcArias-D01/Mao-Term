@@ -181,9 +181,13 @@ impl Pane {
     }
 
     /// Whether keys go to the prompt editor instead of the shell.
+    /// On a server the keys always go to its shell (its Tab completion and
+    /// history know its files; ours don't), even when its integration sends
+    /// prompt marks.
     pub fn editor_active(&self, enabled: bool) -> bool {
         enabled
             && self.shell == ShellState::Input
+            && self.remote.is_none()
             && !self.exited
             && !self.terminal.modes().alt_screen
     }
@@ -285,9 +289,11 @@ impl Pane {
 
     /// Whether the bottom input box is shown (bottom mode, the shell has
     /// integration, and no full-screen program is running).
+    /// The bottom input box (not on a server: its own prompt is shown).
     pub fn wants_box(&self, bottom: bool) -> bool {
         bottom
             && self.shell != ShellState::Unknown
+            && self.remote.is_none()
             && !self.exited
             && !self.terminal.modes().alt_screen
     }

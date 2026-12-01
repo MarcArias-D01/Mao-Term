@@ -76,8 +76,10 @@ always labeled so you know which machine you are looking at.
   since, it is restored byte for byte from the copy kept at install time.
 - Maō announces the result (and to reconnect or `exec $SHELL -l` to start using it).
 - `mao open <file>` on the server opens that server file in the viewer, read-only.
-- With it, the remote shell also sends prompt marks: the input editor (history, Maō, command
-  timing) works in remote panes. Remote path completion is out of scope (v1 offers no paths there).
+- With it, the remote shell also sends prompt marks, used for following folders and for Maō's
+  long-command notices. Mao-Term's input editor and bottom box stay **off** in a remote pane (the
+  server's prompt shows as in any terminal, and keys — Tab included — go to the server's shell,
+  whose completion and history know the server; ours don't).
 
 ### Monitor and agents
 
