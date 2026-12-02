@@ -58,6 +58,8 @@ icons = ["assets/icon/linux/*.png"]
 [package.metadata.packager.nsis]
 installMode = "currentUser"
 installerIcon = "assets/icon/mao.ico"
+# cargo-packager's template + `mao-term` on the user's PATH (ADR 0010).
+template = "assets/windows/installer.nsi"
 # Offered (unticked) by the uninstaller: config and history.
 appdataPaths = ["$APPDATA/mao-term", "$LOCALAPPDATA/mao-term/data"]
 

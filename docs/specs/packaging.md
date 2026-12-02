@@ -20,13 +20,12 @@ Someone who is not a Rust developer can install Mao-Term with a normal installer
 
 - Code signing (later; see ADR 0007).
 - winget manifest submission (after the first public release), Flatpak, Snap, AUR, rpm, MSI.
-- Adding `mao-term` to `PATH` on Windows (the NSIS template does not; needs a custom template).
 - Auto-update inside the app.
 - ARM64 builds.
 
 ## Behavior
 
-**Windows.** Running the setup shows the language-aware wizard: install folder (default `%LOCALAPPDATA%\Mao-Term`), Start-menu folder, finish page with *Run Mao-Term* and *Create desktop shortcut*. Re-running a newer setup offers to upgrade in place; if Mao-Term is running it asks to close it (it closes every `mao-term.exe`, dev builds included; silent installs do it without asking). *Settings → Apps* lists Mao-Term with its icon and version; uninstalling removes the program and shortcuts and, only if the user ticks it, the config (`%APPDATA%\mao-term`) and history (`%LOCALAPPDATA%\mao-term\data`). The pinned taskbar shortcut and the open window are one button. Silent install: `setup.exe /S` (`/NS` no shortcuts, `/R` start it after, `/D=<dir>` last). The uninstaller leaves `HKCU\Software\Mao-Term\Mao-Term` (the previous install folder, reused by the next install).
+**Windows.** Running the setup shows the language-aware wizard: install folder (default `%LOCALAPPDATA%\Mao-Term`), Start-menu folder, finish page with *Run Mao-Term* and *Create desktop shortcut*. Re-running a newer setup offers to upgrade in place; if Mao-Term is running it asks to close it (it closes every `mao-term.exe`, dev builds included; silent installs do it without asking). *Settings → Apps* lists Mao-Term with its icon and version; uninstalling removes the program and shortcuts and, only if the user ticks it, the config (`%APPDATA%\mao-term`) and history (`%LOCALAPPDATA%\mao-term\data`). The pinned taskbar shortcut and the open window are one button. The install folder goes on the user's `PATH` (removed on uninstall), so `mao-term` runs from any shell and from Explorer's address bar, starting in the folder being browsed. Silent install: `setup.exe /S` (`/NS` no shortcuts, `/R` start it after, `/D=<dir>` last). The uninstaller leaves `HKCU\Software\Mao-Term\Mao-Term` (the previous install folder, reused by the next install).
 
 **Linux.** `sudo apt install ./mao-term_<version>_amd64.deb` installs `/usr/bin/mao-term`, `mao-term.desktop` (category *TerminalEmulator*) and the hicolor icons (32–256 px). The AppImage runs after `chmod +x`. On Wayland the window shows the Mao-Term name and icon because its `app_id` is `mao-term`.
 
@@ -43,6 +42,7 @@ Packages land in `target/release/`. Releasing: bump `version` in the root `Cargo
 ## Technical design
 
 - Config in `[package.metadata.packager]` of `crates/mao-app/Cargo.toml` (paths relative to the crate). `beforePackagingCommand` builds `--release --locked`.
+- Windows `PATH` ([ADR 0010](../decisions/0010-windows-path.md)): `assets/windows/installer.nsi` is cargo-packager 0.11.8's NSIS template plus blocks marked `Mao-Term:` that add the install folder to the user's `PATH` on install and remove it on uninstall (PowerShell edits `HKCU\Environment\Path`; NSIS strings would cut a long `PATH`). On a cargo-packager upgrade, re-apply them to the new default template.
 - Icons: `assets/icon/make_icon.py` also writes `assets/icon/linux/mao-{32,48,64,128,256}.png` for the hicolor theme; the NSIS installer uses `mao.ico`.
 - `assets/linux/mao-term.desktop`: Handlebars template for the `.desktop` file.
 - `platform::init_process()` (before any window) sets the AppUserModelID on Windows; `platform::window_attributes()` sets the Wayland/X11 name on Linux.
@@ -60,6 +60,7 @@ No runtime cost: one Win32 call at startup on Windows; a window attribute on Lin
 - [x] `cargo packager --release --formats nsis` produces a setup `.exe` on Windows (verified: 7.0 MB, 0.1.0).
 - [x] Silent install (`/S`) puts `mao-term.exe` in the install folder, a Start-menu shortcut (AUMID = `identifier`, listed by `Get-StartApps`) and an *Apps* entry with icon, version and publisher; uninstall removes them and keeps config/history.
 - [x] The installed app starts (GPU, shell, logs OK).
+- [x] Windows: after installing, `mao-term` runs from a new shell; reinstalling doesn't duplicate the `PATH` entry; uninstalling restores `PATH` exactly. (Verified live with `/S`: 1.2 kB `PATH`, `REG_EXPAND_SZ` kept.)
 - [ ] The window groups with its pinned Start-menu shortcut in the taskbar (manual check).
 - [ ] `.deb` installs on Ubuntu 22.04+ and the launcher shows Mao-Term with its icon.
 - [x] AppImage starts on a desktop distro without installing anything (verified: Arch, Wayland, 9.4 MB, 0.1.0).
