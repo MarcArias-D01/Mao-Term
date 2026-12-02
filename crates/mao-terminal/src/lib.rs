@@ -9,13 +9,15 @@ pub mod mouse;
 mod osc;
 mod palette;
 mod platform;
+mod prompt_mark;
 mod pty;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
@@ -258,7 +260,18 @@ pub struct Terminal {
     last_selection: Option<SelectionRange>,
     /// Rows to visit on the next render regardless of damage (UI overlays).
     extra_dirty: Vec<usize>,
+    /// When the PTY gets the size the grid already has (see [`Terminal::resize`]).
+    resize_due: Option<Instant>,
+    /// The prompt the shell is waiting at, if it redraws it on resize
+    /// (`prompt_mark`); 0 = none.
+    prompt: Arc<AtomicU32>,
 }
+
+/// How long the size must stay unchanged before the PTY is told. While a
+/// split or the sidebar is dragged the grid follows every step, but the
+/// shell gets a single SIGWINCH: shells that redraw their prompt on resize
+/// (zsh + powerlevel10k) otherwise leave one broken copy per step.
+pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(80);
 
 impl Terminal {
     /// Spawns the shell in a PTY and starts its I/O thread.
@@ -299,9 +312,11 @@ impl Terminal {
 
         let notify: Arc<dyn Fn(TerminalEvent) + Send + Sync> = Arc::new(notify);
         let shell_notify = Arc::clone(&notify);
+        let prompt = Arc::new(AtomicU32::new(0));
         let pty = ScanningPty::new(
             pty,
             Arc::new(move |e| shell_notify(TerminalEvent::Shell(e))),
+            Arc::clone(&prompt),
         );
 
         let proxy = EventProxy(Arc::new(Shared {
@@ -336,6 +351,8 @@ impl Terminal {
             last_offset: 0,
             last_selection: None,
             extra_dirty: Vec::new(),
+            resize_due: None,
+            prompt,
         })
     }
 
@@ -378,15 +395,40 @@ impl Terminal {
         self.write(out.into_bytes());
     }
 
+    /// Resizes the grid now; the PTY is told [`RESIZE_DEBOUNCE`] after the
+    /// last change, by [`Terminal::flush_resize`].
     pub fn resize(&mut self, size: GridSize) {
         if size == self.size {
             return;
         }
         self.size = size;
-        *self.proxy.0.size.lock().unwrap_or_else(|e| e.into_inner()) = size.window_size();
-        self.term.lock().resize(size);
+        let mut term = self.term.lock();
+        // The shell will redraw its prompt at the new width: erase it first,
+        // so the reflow can't leave broken copies behind.
+        let prompt = self.prompt.load(Ordering::Acquire);
+        if prompt != 0 && !term.mode().contains(TermMode::ALT_SCREEN) {
+            prompt_mark::erase_prompt(&mut term, prompt);
+        }
+        term.resize(size);
+        drop(term);
+        self.resize_due = Some(Instant::now() + RESIZE_DEBOUNCE);
+    }
+
+    /// When [`Terminal::flush_resize`] must run (`None` = nothing pending).
+    pub fn resize_due(&self) -> Option<Instant> {
+        self.resize_due
+    }
+
+    /// Tells the PTY the current size if it is due at `now`.
+    pub fn flush_resize(&mut self, now: Instant) {
+        if self.resize_due.is_none_or(|due| due > now) {
+            return;
+        }
+        self.resize_due = None;
+        let size = self.size.window_size();
+        *self.proxy.0.size.lock().unwrap_or_else(|e| e.into_inner()) = size;
         if let Some(sender) = self.proxy.0.sender.get() {
-            let _ = sender.send(Msg::Resize(size.window_size()));
+            let _ = sender.send(Msg::Resize(size));
         }
     }
 

@@ -33,7 +33,9 @@ if [[ -z "${__MAO_TERM-}" ]]; then
         [[ -n "${__mao_ran-}" ]] && printf '\e]133;D;%s\a' "$code"
         __mao_ran=1
         printf '\e]7;file://%s%s\a' "$HOST" "$(__mao_urlencode "$PWD")"
-        (( __mao_zle_marks )) && { printf '\e]133;A\a'; __mao_at_prompt=1; }
+        # redraw=1: zle redraws the whole prompt on SIGWINCH, so Mao-Term may
+        # erase it before reflowing (docs/specs/prompt-resize.md).
+        (( __mao_zle_marks )) && { printf '\e]133;A;redraw=1\a'; __mao_at_prompt=1; }
     }
 
     __mao_preexec() {

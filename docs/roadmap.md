@@ -133,6 +133,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Sidebar on the right as an option (`[sidebar] position`, Settings); fixed resizing by drag (it jumped back since the full-height layout).
 - ✅ SSH manager ([ssh-manager](specs/ssh-manager.md)): hosts from `~/.ssh/config` + known_hosts, completion for ssh/scp/sftp/rsync, SSH panel (`Ctrl+Shift+4`), *Connect to SSH Host…*. Verified on Windows and Linux.
 - ✅ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh` (shared login on Linux), one-click shell integration on the server. Verified on a Windows client (key auth and the password-only message).
+- 🟨 Clean prompt redraw on resize ([prompt-resize](specs/prompt-resize.md)): one PTY resize per drag; zsh prompts (p10k) erased before reflow so no broken copies stay on screen or in the scrollback. Verified on Windows over SSH; Linux pending.
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
 - ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).

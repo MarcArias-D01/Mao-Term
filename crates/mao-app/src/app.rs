@@ -2075,6 +2075,20 @@ impl Win {
 
     /// Called before the event loop sleeps: submits queued lines whose prompt
     /// has settled, and returns when to check again (`None` = no timer).
+    /// Tells the PTYs their new size once a resize has settled
+    /// (`mao_terminal::RESIZE_DEBOUNCE`); returns when to check again.
+    fn resize_tick(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        for pane in self.ws.panes.values_mut() {
+            pane.terminal.flush_resize(now);
+        }
+        self.ws
+            .panes
+            .values()
+            .filter_map(|p| p.terminal.resize_due())
+            .min()
+    }
+
     fn pending_tick(&mut self) -> Option<Instant> {
         let now = Instant::now();
         let due: Vec<PaneId> = self
@@ -3712,18 +3726,20 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Render on demand: a timer only while Maō is out (docs/specs/mascot.md)
-        // or a queued line waits for its prompt to settle.
+        // Render on demand: a timer only while Maō is out (docs/specs/mascot.md),
+        // a queued line waits for its prompt to settle or a resize settles.
         let wake = self.win.as_mut().and_then(|w| {
             let mascot = w.mascot_tick();
             let pending = w.pending_tick();
             let docs = w.docs_tick();
             let remote = w.remote_tick();
+            let resize = w.resize_tick();
             mascot
                 .into_iter()
                 .chain(pending)
                 .chain(docs)
                 .chain(remote)
+                .chain(resize)
                 .min()
         });
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
