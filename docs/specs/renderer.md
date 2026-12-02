@@ -40,7 +40,7 @@ Draw the terminal and UI on the GPU with minimal latency and zero cost when noth
 ## Acceptance criteria
 
 - [ ] Crisp text at 100%, 125%, 150%, 200% scale.
-- [ ] Emoji and CJK render with the fallback font and take 2 cells where appropriate.
+- [x] Emoji and CJK render with the fallback font and take 2 cells where appropriate. (Windows 11, live: 😀 ⚡ from Segoe UI Emoji, 日本 from Microsoft YaHei, two cells each; also in bold — cosmic-text logs "failed to find family" for intermediate fallback steps, but the last one finds the font.)
 - [ ] Moving the window between monitors with different DPI re-rasterizes correctly.
 - [ ] Idle with blinking cursor < 0.5% CPU.
 - [ ] Works on machines without a discrete GPU and in VMs (software/GL fallback if needed).

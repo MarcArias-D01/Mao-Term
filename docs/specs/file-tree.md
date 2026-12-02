@@ -45,7 +45,7 @@ See the files of the directory you are in (in the focused terminal) in the sideb
 - [ ] After `cd` in the terminal, the tree changes root in < 200 ms.
 - [ ] `node_modules` and `target` are hidden via `.gitignore`.
 - [ ] Creating a file from the terminal shows it in the tree without manual refresh.
-- [ ] Works on network paths and Windows drives, and with symlinks without loops.
+- [ ] Works on network paths and Windows drives, and with symlinks without loops. *(Windows: `\localhostC$Windows` ✅ live; another drive letter and symlinks not checked yet.)*
 
 ## Open questions
 

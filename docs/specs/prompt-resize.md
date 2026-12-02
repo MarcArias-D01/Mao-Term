@@ -84,7 +84,7 @@ had been drawn at the new width, with nothing left behind, locally and over SSH.
 - [ ] Same over SSH to a server with the integration installed.
 - [x] Windows client, SSH to zsh + p10k: same. (Windows 11 → password-only server with p10k, marks added by hand in that session: clean prompt and scrollback after dragging the sidebar; ConPTY did not bring the old prompt back.)
 - [ ] Resizing while a command prints output never erases that output.
-- [ ] bash and PowerShell prompts behave as before (no erasing).
+- [ ] bash and PowerShell prompts behave as before (no erasing). *(Windows PowerShell 5.1 ✅ live; bash pending.)*
 - [x] Earlier prompts in the scrollback are never erased. (Unit test on a real `Term`: only the latest prompt id is erased; output and older prompts stay.)
 
 ## Open questions
