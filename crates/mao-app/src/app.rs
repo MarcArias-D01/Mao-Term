@@ -3046,6 +3046,7 @@ impl Win {
                     self.ws.focus(id);
                     self.update_title();
                 }
+                self.right_click_editor(config, id, state, button);
                 self.window.request_redraw();
             }
             (Hit::Pane(id), _) => {
@@ -3054,6 +3055,9 @@ impl Win {
                     self.ws.focus(id);
                     self.update_title();
                     self.window.request_redraw();
+                }
+                if self.right_click_editor(config, id, state, button) {
+                    return Flow::Continue;
                 }
                 if let Some(pane) = self.ws.panes.get_mut(&id) {
                     if pane.on_mouse_button(
@@ -3074,6 +3078,38 @@ impl Win {
             _ => {}
         }
         Flow::Continue
+    }
+
+    /// Windows: a right click at the prompt copies the selection (terminal or
+    /// input editor), else pastes into the input editor rather than behind it.
+    /// Returns whether it was handled.
+    fn right_click_editor(
+        &mut self,
+        config: &Config,
+        id: PaneId,
+        state: ElementState,
+        button: MouseButton,
+    ) -> bool {
+        if !cfg!(windows) || button != MouseButton::Right || state != ElementState::Pressed {
+            return false;
+        }
+        let Some(pane) = self.ws.panes.get_mut(&id) else {
+            return false;
+        };
+        if !pane.editor_active(config.input.editor) {
+            return false;
+        }
+        if pane.copy_selection(self.clipboard.as_mut()) {
+            pane.terminal.clear_selection();
+        } else if let Some(text) = pane.editor.line.selected_text() {
+            if let Some(clipboard) = self.clipboard.as_mut() {
+                let _ = clipboard.set_text(text.to_owned());
+            }
+        } else if let Some(text) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
+            self.paste_into_editor(config, id, &text);
+        }
+        self.window.request_redraw();
+        true
     }
 
     fn on_wheel(&mut self, delta: winit::event::MouseScrollDelta) {
