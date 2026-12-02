@@ -70,8 +70,8 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 - [ ] Entering `vim` disables the editor and keys go raw.
 - [ ] Disabling the editor in config leaves a classic terminal.
 
-- [ ] Bottom mode, Linux: text typed during `sleep 5` goes to the box; Enter queues it and it runs once at the prompt; `Ctrl+C` interrupts and drops the queue.
-- [ ] Bottom mode, Linux: a `sudo` password and a Python REPL get their keys directly.
+- [x] Bottom mode, Linux: text typed during `sleep 5` goes to the box; Enter queues it and it runs once at the prompt; `Ctrl+C` interrupts and drops the queue.
+- [ ] Bottom mode, Linux: a `sudo` password and a Python REPL get their keys directly. *(`sudo` ✅ live; Python REPL not confirmed.)*
 
 ## Open questions
 

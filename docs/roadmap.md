@@ -135,7 +135,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh` (shared login on Linux), one-click shell integration on the server. Verified on a Windows client (key auth and the password-only message).
 - ✅ Clean prompt redraw on resize ([prompt-resize](specs/prompt-resize.md)): one PTY resize per drag; zsh prompts (p10k) erased before reflow so no broken copies stay on screen or in the scrollback. Verified on Windows over SSH and on Linux (PTY tests local and over SSH, plus dragging in the window).
 - ✅ Wayland clipboard (data-control) and pasting several lines into the input box.
-- 🟨 Typing while a command runs goes to the bottom box and is queued ([ADR 0011](decisions/0011-typing-while-a-command-runs.md), Unix). Implemented; the password, REPL and queue checks of the spec are not all confirmed live.
+- 🟨 Typing while a command runs goes to the bottom box and is queued ([ADR 0011](decisions/0011-typing-while-a-command-runs.md), Unix). Queue and `sudo` password confirmed live; Python REPL pending.
 - ✅ Glass: `backdrop = "none"` shows the desktop sharp (no blur), `tint` keeps the theme color over the desktop, no ghost of the native caption.
 - ✅ Panics are written to `<data dir>/crash.log` (release builds have no console).
 - ⬜ Command blocks (group output per command, collapse, copy, jump between commands).
