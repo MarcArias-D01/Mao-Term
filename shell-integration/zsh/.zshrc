@@ -54,7 +54,10 @@ if [[ -z "${__MAO_TERM-}" ]]; then
         printf '\e]133;B\a'
     }
 
+    # zsh/zle is loaded lazily and add-zle-hook-widget gives up without it
+    # (configs that bind no keys or widgets, e.g. a plain ~/.zshrc).
     __mao_zle_marks=0
+    zmodload zsh/zle 2>/dev/null
     if autoload -Uz add-zle-hook-widget 2>/dev/null \
         && add-zle-hook-widget zle-line-init __mao_line_init 2>/dev/null; then
         __mao_zle_marks=1

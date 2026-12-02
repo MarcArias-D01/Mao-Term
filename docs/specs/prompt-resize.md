@@ -1,6 +1,6 @@
 # Spec: Clean prompt redraw on resize
 
-- **Status:** In progress (verified on Windows; Linux pending)
+- **Status:** Done (verified on Windows and Linux)
 - **Milestone:** Post-M7 polish
 - **Crates:** `mao-terminal`, `shell-integration/`
 - **Related:** [shell-integration](shell-integration.md), [terminal-core](terminal-core.md), [workspace-layout](workspace-layout.md), [remote-sessions](remote-sessions.md)
@@ -64,7 +64,9 @@ had been drawn at the new width, with nothing left behind, locally and over SSH.
   The cursor is **not** moved: zsh moves up from it by the number of rows it drew, which
   is unchanged because empty rows don't reflow. Then the grid is resized as before.
 - **Shell side:** `shell-integration/zsh/.zshrc` emits `\e]133;A;redraw=1\a` (the same
-  script is installed on servers). Servers with the integration installed before this
+  script is installed on servers). It loads `zsh/zle` first: the module is lazy, and without
+  it (a plain `~/.zshrc`, no oh-my-zsh/p10k) `add-zle-hook-widget` fails and the fallback
+  marks, without `redraw=1`, were used. Servers with the integration installed before this
   change need *Uninstall* + *Install integration* to get it.
 - **Windows:** ConPTY keeps its own copy of the screen, but did not bring the erased prompt
   back in the live test (SSH to zsh + p10k): same code on both OSes.
@@ -80,11 +82,11 @@ had been drawn at the new width, with nothing left behind, locally and over SSH.
 ## Acceptance criteria
 
 - [x] Dragging a split or the sidebar sends one PTY resize, ≤ 100 ms after the drag stops. (`tests/resize.rs`: each step restarts the 80 ms wait; one `Msg::Resize` once due.)
-- [ ] Linux, local zsh + p10k: resizing at the prompt leaves no broken prompt on screen or in the scrollback.
-- [ ] Same over SSH to a server with the integration installed.
+- [x] Linux, local zsh + p10k: resizing at the prompt leaves no broken prompt on screen or in the scrollback. (`tests/linux.rs`, real PTY: a wide two-line prompt, and a real p10k config by hand with `MAO_TEST_ZSHRC`. Dragging sidebar, split and window in the app: checked by hand.)
+- [x] Same over SSH to a server with the integration installed. (Linux → local `sshd`, zsh + p10k, script sourced like an install does: `MAO_TEST_COMMAND`.)
 - [x] Windows client, SSH to zsh + p10k: same. (Windows 11 → password-only server with p10k, marks added by hand in that session: clean prompt and scrollback after dragging the sidebar; ConPTY did not bring the old prompt back.)
-- [ ] Resizing while a command prints output never erases that output.
-- [ ] bash and PowerShell prompts behave as before (no erasing). *(Windows PowerShell 5.1 ✅ live; bash pending.)*
+- [x] Resizing while a command prints output never erases that output. (`tests/linux.rs`, zsh and bash.)
+- [x] bash and PowerShell prompts behave as before (no erasing). (Windows PowerShell 5.1 live; bash in `tests/linux.rs`.)
 - [x] Earlier prompts in the scrollback are never erased. (Unit test on a real `Term`: only the latest prompt id is erased; output and older prompts stay.)
 
 ## Open questions
