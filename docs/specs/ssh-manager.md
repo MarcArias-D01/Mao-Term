@@ -1,6 +1,6 @@
 # Spec: SSH manager
 
-- **Status:** In progress
+- **Status:** Done
 - **Milestone:** Pre-M7 polish
 - **Crates:** `mao-ssh` (new), `mao-complete`, `mao-app`
 - **Related:** [input-autocomplete](input-autocomplete.md), [workspace-layout](workspace-layout.md), [document-editing](document-editing.md), [remote-sessions](remote-sessions.md), [ADR 0008](../decisions/0008-ssh-config-source-of-truth.md)
@@ -103,7 +103,7 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
 - [x] Saving `~/.ssh/config` (in Mao-Term or elsewhere) updates the panel and completion within 1 s.
 - [x] *Edit SSH config* creates a missing file (0600 on Linux) and opens it editable.
 - [x] *Connect to SSH Host…* connects; `Ctrl+Shift+4` toggles the panel.
-- [ ] Works on Windows (OpenSSH client) and Linux; idle CPU 0%.
+- [x] Works on Windows (OpenSSH client) and Linux; idle CPU 0%. (Windows 11, `System32\OpenSSH`: panel, completion and connecting checked live.)
 
 ## Open questions
 
