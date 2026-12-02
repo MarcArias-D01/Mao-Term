@@ -23,7 +23,8 @@ ${StrCase}
 ${StrLoc}
 
 ; Mao-Term: the install folder goes on the user's PATH, so `mao-term` runs
-; from any shell and from Explorer's address bar (starting in that folder).
+; from any shell (Explorer's address bar starts it in the install folder,
+; not the folder being browsed: that is what "Open in Mao-Term" is for).
 ; PowerShell edits HKCU\Environment\Path: NSIS strings stop at 1024
 ; characters and would cut a long PATH. `%VAR%` references are kept
 ; (DoNotExpandEnvironmentNames, REG_EXPAND_SZ) and nothing is written when
@@ -35,6 +36,18 @@ ${StrLoc}
 !macroend
 !define MAO_PATH_ADD "if ($$m.Count -eq 0) { $$k.SetValue('Path', (($$a + $$d) -join ';'), 'ExpandString') }"
 !define MAO_PATH_REMOVE "if ($$m.Count -gt 0) { $$k.SetValue('Path', (@($$a | Where-Object { $$_.TrimEnd('\') -ine $$d.TrimEnd('\') }) -join ';'), 'ExpandString') }"
+
+; Mao-Term: "Open in Mao-Term" in Explorer's right-click menu, on a folder
+; (Directory), on a drive (Drive) and on a folder's empty space
+; (Directory\Background); `%V` is that folder. Per user (HKCU\Software\Classes).
+!macro MaoTermMenuAdd KIND
+  WriteRegStr HKCU "Software\Classes\${KIND}\shell\MaoTerm" "" "Open in Mao-Term"
+  WriteRegStr HKCU "Software\Classes\${KIND}\shell\MaoTerm" "Icon" "$INSTDIR\${MAINBINARYNAME}.exe"
+  WriteRegStr HKCU "Software\Classes\${KIND}\shell\MaoTerm\command" "" `"$INSTDIR\${MAINBINARYNAME}.exe" --cwd "%V"`
+!macroend
+!macro MaoTermMenuRemove KIND
+  DeleteRegKey HKCU "Software\Classes\${KIND}\shell\MaoTerm"
+!macroend
 
 !define MANUFACTURER "{{manufacturer}}"
 !define PRODUCTNAME "{{product_name}}"
@@ -569,6 +582,11 @@ Section Install
 
   ; Mao-Term: `mao-term` on the user's PATH.
   !insertmacro MaoTermPath "${MAO_PATH_ADD}"
+  ; Mao-Term: "Open in Mao-Term" in Explorer's right-click menu.
+  !insertmacro MaoTermMenuAdd "Directory"
+  !insertmacro MaoTermMenuAdd "Directory\Background"
+  !insertmacro MaoTermMenuAdd "Drive"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; Auto close this page for passive mode
   ${IfThen} $PassiveMode == 1 ${|} SetAutoClose true ${|}
@@ -602,6 +620,11 @@ Section Uninstall
 
   ; Mao-Term: off the user's PATH again.
   !insertmacro MaoTermPath "${MAO_PATH_REMOVE}"
+  ; Mao-Term: and out of Explorer's right-click menu.
+  !insertmacro MaoTermMenuRemove "Directory"
+  !insertmacro MaoTermMenuRemove "Directory\Background"
+  !insertmacro MaoTermMenuRemove "Drive"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

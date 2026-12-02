@@ -4089,11 +4089,23 @@ fn spawn_terminal(
     Ok(terminal)
 }
 
-/// Where a shell starts when no pane gives a folder: the folder Mao-Term was
-/// started in, unless that is just where the program lives (Start-menu and
-/// taskbar shortcuts start it in the install folder) or a system folder
-/// (`C:\Windows\System32` from Run, `/` from some launchers): then home.
+/// The folder given with `--cwd` (set once at startup, before any shell).
+static START_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Records the `--cwd` folder: shells with no pane folder start there.
+pub fn set_start_dir(dir: PathBuf) {
+    let _ = START_DIR.set(dir);
+}
+
+/// Where a shell starts when no pane gives a folder: the `--cwd` folder if
+/// given; else the folder Mao-Term was started in, unless that is just where
+/// the program lives (Start-menu and taskbar shortcuts start it in the install
+/// folder) or a system folder (`C:\Windows\System32` from Run, `/` from some
+/// launchers): then home.
 fn default_cwd() -> Option<PathBuf> {
+    if let Some(dir) = START_DIR.get().filter(|d| d.is_dir()) {
+        return Some(dir.clone());
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
         .filter(|h| h.is_dir());

@@ -18,6 +18,8 @@ mod settings;
 mod sidebar;
 mod workspace;
 
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -28,6 +30,12 @@ fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     init_logging();
     platform::init_process();
+    if let Some(dir) = start_dir_arg(std::env::args_os().skip(1)) {
+        match std::path::absolute(&dir) {
+            Ok(dir) => app::set_start_dir(dir),
+            Err(e) => tracing::warn!("--cwd {}: {e}", dir.display()),
+        }
+    }
 
     // Font discovery is slow; overlap it with config, window and GPU setup.
     let fonts = mao_render::FontLoader::start();
@@ -58,6 +66,34 @@ fn main() -> anyhow::Result<()> {
     let mut app = app::App::new(config, fonts, history, event_loop.create_proxy(), started);
     event_loop.run_app(&mut app).context("event loop error")?;
     app.exit_result()
+}
+
+/// The folder in `--cwd DIR` / `--cwd=DIR` (Explorer's "Open in Mao-Term"),
+/// or `None`. Other arguments are ignored.
+fn start_dir_arg(args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
+    let mut args = args.peekable();
+    let mut found = None;
+    while let Some(arg) = args.next() {
+        let value = if arg == "--cwd" {
+            args.next()
+        } else {
+            arg.to_str()
+                .and_then(|a| a.strip_prefix("--cwd="))
+                .map(OsString::from)
+        };
+        if let Some(v) = value {
+            found = Some(v);
+        } else {
+            tracing::warn!("ignoring argument {}", arg.to_string_lossy());
+        }
+    }
+    // Explorer passes a drive root as `"C:\"`: Windows' argument rules read
+    // the `\"` as a quote, so the value arrives as `C:"`.
+    let mut s = found?;
+    if let Some(t) = s.to_str().and_then(|t| t.strip_suffix('"')) {
+        s = OsString::from(format!("{t}{}", std::path::MAIN_SEPARATOR));
+    }
+    (!s.is_empty()).then(|| PathBuf::from(s))
 }
 
 /// Logs to stderr, or to the file in `MAO_LOG_FILE`. Level controlled with
@@ -95,4 +131,27 @@ fn init_logging() {
         }
         default_hook(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::start_dir_arg;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn parse(args: &[&str]) -> Option<PathBuf> {
+        start_dir_arg(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn cwd_argument() {
+        assert_eq!(parse(&[]), None);
+        assert_eq!(parse(&["--cwd", "/tmp/a b"]), Some("/tmp/a b".into()));
+        assert_eq!(parse(&["--cwd=/srv"]), Some("/srv".into()));
+        assert_eq!(parse(&["--other", "--cwd", "x"]), Some("x".into()));
+        assert_eq!(parse(&["--cwd"]), None);
+        assert_eq!(parse(&["--cwd", ""]), None);
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(parse(&["--cwd", "C:\""]), Some(format!("C:{sep}").into()));
+    }
 }

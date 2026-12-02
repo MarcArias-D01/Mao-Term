@@ -44,6 +44,6 @@
 | [0007](decisions/0007-packaging.md) | Installers with `cargo-packager`: NSIS (Windows), .deb + AppImage (Linux) | Accepted |
 | [0008](decisions/0008-ssh-config-source-of-truth.md) | SSH hosts live in `~/.ssh/config`, edited as a file | Accepted |
 | [0009](decisions/0009-remote-data-channel.md) | Remote panel data over a second system `ssh` running a POSIX script | Accepted |
-| [0010](decisions/0010-windows-path.md) | The Windows installer puts Mao-Term on the user's PATH (custom NSIS template) | Accepted |
+| [0010](decisions/0010-windows-path.md) | The Windows installer puts Mao-Term on the user's PATH and Explorer's menu (custom NSIS template) | Accepted |
 
 Spec statuses: `Draft` → `Approved` → `In progress` → `Done`.
