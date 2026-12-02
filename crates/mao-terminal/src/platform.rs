@@ -27,7 +27,7 @@ pub fn default_shell() -> (String, Vec<String>) {
 #[cfg(unix)]
 pub type ModeProbe = Option<std::fs::File>;
 #[cfg(windows)]
-pub type ModeProbe = ();
+pub struct ModeProbe;
 
 #[cfg(unix)]
 pub fn mode_probe(pty: &alacritty_terminal::tty::Pty) -> ModeProbe {
@@ -35,7 +35,9 @@ pub fn mode_probe(pty: &alacritty_terminal::tty::Pty) -> ModeProbe {
 }
 
 #[cfg(windows)]
-pub fn mode_probe(_pty: &alacritty_terminal::tty::Pty) -> ModeProbe {}
+pub fn mode_probe(_pty: &alacritty_terminal::tty::Pty) -> ModeProbe {
+    ModeProbe
+}
 
 /// Whether the terminal edits and echoes lines itself (no program reads single
 /// keys or hides what is typed). ConPTY can't tell: always `false`.
