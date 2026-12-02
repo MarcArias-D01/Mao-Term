@@ -43,6 +43,7 @@ pub fn action_for(event: &KeyEvent, mods: Modifiers) -> Option<Action> {
                 "w" if ctrl_shift => Action::ClosePane,
                 "d" if ctrl_shift => Action::SplitRight,
                 "e" if ctrl_shift => Action::SplitDown,
+                "i" if ctrl_shift => Action::ToggleInputTarget,
                 "b" if ctrl_shift => Action::ToggleSidebar,
                 "1" if ctrl_shift => Action::ShowPanel(Panel::Files),
                 "2" if ctrl_shift => Action::ShowPanel(Panel::Agents),

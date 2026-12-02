@@ -265,6 +265,7 @@ pub struct Terminal {
     /// The prompt the shell is waiting at, if it redraws it on resize
     /// (`prompt_mark`); 0 = none.
     prompt: Arc<AtomicU32>,
+    mode_probe: platform::ModeProbe,
 }
 
 /// How long the size must stay unchanged before the PTY is told. While a
@@ -310,6 +311,8 @@ impl Terminal {
         #[cfg(not(windows))]
         let pid = Some(pty.child().id());
 
+        let mode_probe = platform::mode_probe(&pty);
+
         let notify: Arc<dyn Fn(TerminalEvent) + Send + Sync> = Arc::new(notify);
         let shell_notify = Arc::clone(&notify);
         let prompt = Arc::new(AtomicU32::new(0));
@@ -353,6 +356,7 @@ impl Terminal {
             extra_dirty: Vec::new(),
             resize_due: None,
             prompt,
+            mode_probe,
         })
     }
 
@@ -430,6 +434,12 @@ impl Terminal {
         if let Some(sender) = self.proxy.0.sender.get() {
             let _ = sender.send(Msg::Resize(size));
         }
+    }
+
+    /// Whether the program running reads whole, echoed lines: not single keys
+    /// (REPLs, zle) nor hidden text (passwords). Always `false` on Windows.
+    pub fn line_mode(&self) -> bool {
+        platform::line_mode(&self.mode_probe)
     }
 
     pub fn modes(&self) -> Modes {

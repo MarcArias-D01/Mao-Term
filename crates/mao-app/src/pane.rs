@@ -1,5 +1,6 @@
 //! A pane: one terminal session plus its per-pane input state.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -129,6 +130,10 @@ pub struct Pane {
     /// and when that prompt appeared (`None` = not yet).
     pub pending_submit: Option<String>,
     pub prompt_seen: Option<Instant>,
+    /// Lines entered while a command runs, for the next prompts (ADR 0011).
+    pub queue: VecDeque<String>,
+    /// The user chose to type to the running program, until the next prompt.
+    pub to_program: bool,
     /// Last time the shell wrote anything (for `pending_submit`).
     pub last_output: Instant,
     /// Git branch of `cwd`, cached: (cwd it was read for, branch).
@@ -161,6 +166,8 @@ impl Pane {
             remote: None,
             pending_submit: None,
             prompt_seen: None,
+            queue: VecDeque::new(),
+            to_program: false,
             last_output: Instant::now(),
             git: None,
             mouse: PaneMouse::default(),
@@ -192,6 +199,40 @@ impl Pane {
             && !self.terminal.modes().alt_screen
     }
 
+    /// A command runs and the bottom box could take the keys (ADR 0011).
+    /// Not known on Windows: see [`Terminal::line_mode`].
+    pub fn can_queue(&self, enabled: bool) -> bool {
+        enabled
+            && cfg!(unix)
+            && self.input_rect.is_some()
+            && matches!(self.shell, ShellState::Running | ShellState::Prompt)
+            && self.remote.is_none()
+            && !self.exited
+            && !self.terminal.modes().alt_screen
+            && (self.shell == ShellState::Prompt || self.terminal.line_mode())
+    }
+
+    /// Whether keys go to the box to be queued.
+    pub fn queueing(&self, enabled: bool) -> bool {
+        !self.to_program && self.can_queue(enabled)
+    }
+
+    /// Whether keys go to the editor: at the prompt or queueing.
+    pub fn editing(&self, enabled: bool) -> bool {
+        self.editor_active(enabled) || self.queueing(enabled)
+    }
+
+    /// At a prompt: the next queued line becomes the one to submit.
+    pub fn take_queued(&mut self) {
+        if self.remote.is_none()
+            && self.pending_submit.is_none()
+            && let Some(line) = self.queue.pop_front()
+        {
+            self.pending_submit = Some(line);
+            self.prompt_seen = Some(Instant::now());
+        }
+    }
+
     pub fn quoting(&self) -> mao_complete::Quoting {
         // A server's shell is POSIX, whatever runs here.
         if self.remote.is_some() {
@@ -211,6 +252,7 @@ impl Pane {
             ShellEvent::PromptEnd => {
                 self.shell = ShellState::Input;
                 self.running = None;
+                self.to_program = false;
             }
             ShellEvent::CommandStart => self.shell = ShellState::Running,
             ShellEvent::CommandEnd(code) => {
@@ -273,6 +315,8 @@ impl Pane {
         self.shell = ShellState::Unknown;
         self.last_exit = None;
         self.editor = PromptEditor::default();
+        self.queue.clear();
+        self.to_program = false;
         self.mouse = PaneMouse::default();
     }
 

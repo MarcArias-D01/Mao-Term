@@ -46,6 +46,8 @@ pub enum Action {
     ReplaceInDocument,
     ReloadDocument,
     OpenDocumentExternally,
+    /// Running command: type to the program or to the input box.
+    ToggleInputTarget,
     SummonMascot,
     /// Fuzzy picker of SSH hosts.
     ConnectSshHost,
@@ -106,6 +108,7 @@ impl Action {
             Self::ReplaceInDocument => "Replace in Document",
             Self::ReloadDocument => "Reload Document",
             Self::OpenDocumentExternally => "Open Document in Default App",
+            Self::ToggleInputTarget => "Type to Program / Input Box",
             Self::SummonMascot => "Summon Maō",
             Self::Quit => "Quit Mao-Term",
         }
@@ -142,6 +145,7 @@ impl Action {
             Self::ShowPanel(Panel::Agents) => "Ctrl+Shift+2",
             Self::ShowPanel(Panel::Monitor) => "Ctrl+Shift+3",
             Self::ShowPanel(Panel::Ssh) => "Ctrl+Shift+4",
+            Self::ToggleInputTarget => "Ctrl+Shift+I",
             Self::OpenSettings => "Ctrl+,",
             Self::ToggleWordWrap => "Alt+Z",
             Self::FindInDocument => "Ctrl+F",
@@ -209,6 +213,7 @@ pub const PALETTE: &[Action] = &[
     Action::ReplaceInDocument,
     Action::ReloadDocument,
     Action::OpenDocumentExternally,
+    Action::ToggleInputTarget,
     Action::SummonMascot,
     Action::Quit,
 ];

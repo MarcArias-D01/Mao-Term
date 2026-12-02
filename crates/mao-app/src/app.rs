@@ -518,7 +518,7 @@ impl Win {
             .filter(|rel| !rel.as_os_str().is_empty())
             .unwrap_or(path);
         let text = pane.quoting().quote(&shown.display().to_string());
-        if pane.editor_active(config.input.editor) {
+        if pane.editing(config.input.editor) {
             let ctx = Ctx {
                 engine,
                 cwd: pane.cwd.as_deref(),
@@ -1482,6 +1482,7 @@ impl Win {
                         pane.terminal.clear_selection();
                         self.window.request_redraw();
                     } else {
+                        pane.queue.clear();
                         pane.terminal.scroll_to_bottom();
                         pane.terminal.write(&[0x03][..]);
                     }
@@ -1569,6 +1570,14 @@ impl Win {
             Action::EditSshConfig => self.edit_ssh_config(config),
             Action::InstallServerIntegration => self.confirm_integration(true),
             Action::UninstallServerIntegration => self.confirm_integration(false),
+            Action::ToggleInputTarget => {
+                if let Some(pane) = self.ws.focused_pane_mut()
+                    && pane.can_queue(config.input.editor)
+                {
+                    pane.to_program = !pane.to_program;
+                    self.window.request_redraw();
+                }
+            }
             Action::SummonMascot => {
                 if let Some(tab) = self.ws.active_tab() {
                     let seed = std::time::SystemTime::now()
@@ -1674,7 +1683,7 @@ impl Win {
         let editor_on = self
             .ws
             .focused_pane()
-            .is_some_and(|p| p.editor_active(config.input.editor));
+            .is_some_and(|p| p.editing(config.input.editor));
         if editor_on {
             return self.on_editor_key(config, event, mods);
         }
@@ -1722,6 +1731,30 @@ impl Win {
         let Some(id) = self.ws.focused_id() else {
             return Flow::Continue;
         };
+        let queueing = self
+            .ws
+            .panes
+            .get(&id)
+            .is_some_and(|p| p.queueing(config.input.editor));
+        // Job control reaches the running program.
+        if queueing
+            && mods.ctrl
+            && !mods.shift
+            && !mods.alt
+            && let Key::Character(c) = event.key_without_modifiers()
+            && let Some(pane) = self.ws.panes.get_mut(&id)
+        {
+            let byte: &'static [u8] = match c.as_str() {
+                "\\" => b"\x1c",
+                "z" if pane.editor.line.is_empty() => b"\x1a",
+                "d" if pane.editor.line.is_empty() => b"\x04",
+                _ => b"",
+            };
+            if !byte.is_empty() {
+                pane.terminal.write(byte);
+                return Flow::Continue;
+            }
+        }
         let action = input::action_for(event, mods)
             .or_else(|| input::is_ctrl_v(event, mods).then_some(Action::Paste));
         match action {
@@ -1736,6 +1769,10 @@ impl Win {
                     if let Some(clipboard) = self.clipboard.as_mut() {
                         let _ = clipboard.set_text(text.to_owned());
                     }
+                } else if queueing {
+                    pane.queue.clear();
+                    pane.terminal.scroll_to_bottom();
+                    pane.terminal.write(&[0x03][..]);
                 } else {
                     pane.editor = crate::editor::PromptEditor::default();
                 }
@@ -1775,7 +1812,18 @@ impl Win {
                 pane.terminal.clear_selection();
                 self.window.request_redraw();
             }
+            // Behind what is already waiting, if anything.
+            Outcome::Submit(line)
+                if queueing || !pane.queue.is_empty() || pane.pending_submit.is_some() =>
+            {
+                if !line.trim().is_empty() {
+                    pane.queue.push_back(line);
+                }
+                self.window.request_redraw();
+            }
             Outcome::Submit(line) => self.submit(id, &line),
+            // Nothing for a running program to redraw or read here.
+            Outcome::PassThrough if queueing => {}
             Outcome::PassThrough => {
                 if let Some(key) = input::terminal_key(event) {
                     pane.write_key(key, mods);
@@ -1796,13 +1844,20 @@ impl Win {
         }
         pane.editor = crate::editor::PromptEditor::default();
         pane.shell = ShellState::Running;
-        pane.running = (!line.trim().is_empty()).then(|| line.trim().to_owned());
+        // Shown on one line.
+        pane.running = line.trim().lines().next().map(str::to_owned);
         pane.on_submit(line);
         // Timed from here: PowerShell and bash don't send OSC 133;C.
         pane.command_started = pane.running.is_some().then(Instant::now);
         pane.terminal.scroll_to_bottom();
         pane.terminal.clear_selection();
-        pane.terminal.write(format!("{line}\r").into_bytes());
+        if line.contains('\n') {
+            // As one paste: the shell must not run it line by line.
+            pane.terminal.paste(line);
+            pane.terminal.write(&b"\r"[..]);
+        } else {
+            pane.terminal.write(format!("{line}\r").into_bytes());
+        }
         if self.mascot_enabled
             && let Some(quip) = mascot::quip(line)
         {
@@ -1822,8 +1877,25 @@ impl Win {
         let Some(pane) = self.ws.panes.get_mut(&id) else {
             return;
         };
-        if text.contains(['\n', '\r']) {
-            // Multi-line: hand everything to the shell as a regular paste.
+        let text = &text.replace("\r\n", "\n").replace('\r', "\n");
+        // The break after the last line is not part of the command.
+        let text = text.trim_end_matches('\n');
+        let lines = pane.editor.line.text().matches('\n').count() + text.split('\n').count();
+        let queueing = pane.queueing(config.input.editor);
+        if queueing && lines > MAX_INPUT_ROWS {
+            // The program running would get it, or the shell would run it.
+            tracing::info!(
+                lines,
+                "paste ignored: too long for the box while a command runs"
+            );
+            return;
+        }
+        if text.contains('\n')
+            && !queueing
+            && (lines > MAX_INPUT_ROWS || !pane.terminal.modes().bracketed_paste)
+        {
+            // More than the input box shows, or a shell that would run each
+            // line on its own: hand everything to the shell as a regular paste.
             let typed = pane.editor.line.take();
             pane.editor = crate::editor::PromptEditor::default();
             pane.shell = ShellState::Running;
@@ -2120,7 +2192,16 @@ impl Win {
                 .get_mut(&id)
                 .and_then(|p| p.pending_submit.take())
             {
+                // What is being written in the box stays there.
+                let editor = self
+                    .ws
+                    .panes
+                    .get_mut(&id)
+                    .map(|p| std::mem::take(&mut p.editor));
                 self.submit(id, &line);
+                if let (Some(pane), Some(editor)) = (self.ws.panes.get_mut(&id), editor) {
+                    pane.editor = editor;
+                }
                 self.window.request_redraw();
             }
         }
@@ -2630,6 +2711,17 @@ impl Win {
         button: MouseButton,
     ) -> Flow {
         let (cell, mods) = (self.cell(), input::modifiers(self.modifiers));
+        // A click (not a selection) on the output of a running command: type to it.
+        if state == ElementState::Released
+            && button == MouseButton::Left
+            && let Some(id) = self.capture
+            && let Some(pane) = self.ws.panes.get_mut(&id)
+            && pane.can_queue(config.input.editor)
+            && !pane.terminal.has_selection()
+        {
+            pane.to_program = true;
+            self.window.request_redraw();
+        }
         if state == ElementState::Released {
             self.slider_drag = None;
             self.drag = None;
@@ -3046,6 +3138,9 @@ impl Win {
                     self.ws.focus(id);
                     self.update_title();
                 }
+                if let Some(pane) = self.ws.panes.get_mut(&id) {
+                    pane.to_program = false;
+                }
                 self.right_click_editor(config, id, state, button);
                 self.window.request_redraw();
             }
@@ -3282,6 +3377,9 @@ impl Win {
                 }
                 // A line queued for this pane's first prompt (SSH connect):
                 // submitted once the prompt settles (`pending_tick`).
+                if prompt_ready && let Some(pane) = self.ws.panes.get_mut(&pane_id) {
+                    pane.take_queued();
+                }
                 if prompt_ready
                     && let Some(pane) = self.ws.panes.get_mut(&pane_id)
                     && pane.pending_submit.is_some()
@@ -3345,7 +3443,8 @@ impl Win {
                 // Bottom mode: the editor lives in the input box; the live prompt
                 // rows are hidden from the output above.
                 if let Some(base) = pane.input_rect {
-                    let editing = pane.editor_active(editor_enabled);
+                    let at_prompt = pane.editor_active(editor_enabled);
+                    let editing = at_prompt || pane.queueing(editor_enabled);
                     let (m, pad) = (&self.metrics, self.metrics.pad);
                     let grid_x = (base.x + pad).round();
                     let cols = (((base.w - 2.0 * pad) / cell.width).floor().max(4.0)) as usize;
@@ -3359,7 +3458,7 @@ impl Win {
                         usize::from(pane.terminal.size().rows),
                     );
                     if editing {
-                        if let Some((row, _)) = pane.terminal.cursor_position() {
+                        if at_prompt && let Some((row, _)) = pane.terminal.cursor_position() {
                             let start = pane.terminal.wrapped_start(row);
                             hidden = (start..=row).collect();
                             used = start;
@@ -3468,7 +3567,15 @@ impl Win {
                         cwd,
                         branch,
                         exit: pane.last_exit,
-                        running: pane.running.clone().filter(|_| !editing),
+                        running: pane
+                            .running
+                            .as_ref()
+                            .filter(|_| !at_prompt)
+                            .map(|cmd| match pane.queue.len() {
+                                _ if pane.to_program => format!("{cmd}  · typing to program"),
+                                0 => cmd.clone(),
+                                n => format!("{cmd}  · {n} queued"),
+                            }),
                         focused,
                     });
 

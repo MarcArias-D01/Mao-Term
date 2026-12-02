@@ -121,6 +121,15 @@ pub fn layout(
         } else {
             c.bg
         };
+        if ch == '\n' {
+            // Continuation lines align with the first one.
+            row += 1;
+            col = start.1.min(cols - 1);
+            if row >= rows {
+                break;
+            }
+            continue;
+        }
         if !place(&mut out, ch, fg, bg, &mut row, &mut col) {
             break;
         }
@@ -196,6 +205,15 @@ mod tests {
         assert_eq!((o.cells[2].0, o.cells[2].1), (1, 0));
         assert!(o.cells[3].2.style.spacer);
         assert_eq!(o.caret, (1, 2));
+        assert_eq!(o.rows, vec![0, 1]);
+    }
+
+    #[test]
+    fn line_breaks_start_new_rows() {
+        let o = layout(&editor("ab\ncd"), (0, 2), 80, 24, &colors());
+        assert_eq!((o.cells[2].0, o.cells[2].1), (1, 2));
+        assert_eq!(o.cells.len(), 4, "the break itself is not drawn");
+        assert_eq!(o.caret, (1, 4));
         assert_eq!(o.rows, vec![0, 1]);
     }
 

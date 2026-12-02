@@ -15,7 +15,9 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 
 - Free cursor, word movement (`Ctrl+←/→`), home/end, selection with Shift and mouse.
 - Undo/redo, copy/cut/paste.
-- Multiline (`Shift+Enter`), with per-shell line continuation.
+- Multiline (`Shift+Enter`), with per-shell line continuation. *(Pasting several lines ✅: they stay in
+  the editor and are submitted as one bracketed paste; more lines than the box shows (8), or a shell
+  without bracketed paste, go straight to the shell. `Shift+Enter` pending.)*
 - History (`↑/↓`) filtered by prefix; incremental search (`Ctrl+R`).
 - Basic syntax highlighting (command, flags, strings, valid/invalid paths).
 
@@ -33,6 +35,12 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 ## Input position (ADR 0005)
 
 - `[input] position = "bottom"` (default): Warp-style box at the bottom of each pane with a context line (folder, git branch, last exit code / running command), output above (bottom-aligned when short), live prompt hidden from the output, completion menu above the box; hidden for full-screen apps. `"inline"`: the editor over the prompt (ADR 0002).
+
+- While a command runs the box stays editable and Enter queues the line for the next prompt
+  ([ADR 0011](../decisions/0011-typing-while-a-command-runs.md), Unix only). Programs in raw or
+  no-echo mode get the keys; `Ctrl+Shift+I` or a click on the output types to any other program.
+  Queued lines run one per prompt, whatever the exit code; `Ctrl+C` drops them. A paste longer
+  than the box is ignored meanwhile.
 
 ## Out of scope
 
@@ -61,6 +69,9 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 - [ ] A command previously run in this cwd appears as ghost text when typing its prefix.
 - [ ] Entering `vim` disables the editor and keys go raw.
 - [ ] Disabling the editor in config leaves a classic terminal.
+
+- [ ] Bottom mode, Linux: text typed during `sleep 5` goes to the box; Enter queues it and it runs once at the prompt; `Ctrl+C` interrupts and drops the queue.
+- [ ] Bottom mode, Linux: a `sudo` password and a Python REPL get their keys directly.
 
 ## Open questions
 
