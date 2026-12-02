@@ -62,6 +62,9 @@ pub struct TerminalSession {
   started in, unless that is the program's own folder (Start-menu/taskbar shortcuts start it
   in the install folder), the Windows folder (`Win+R` → System32) or a root: then the home
   folder (`default_cwd` in `mao-app`).
+- Clipboard: `arboard` with `wayland-data-control` (Wayland data-control protocol; falls back to
+  X11/Xwayland where the compositor lacks it, where native windows may see a stale clipboard).
+  Copy and paste both ways checked by hand on Hyprland.
 
 ## Performance
 
@@ -74,9 +77,9 @@ pub struct TerminalSession {
 - [ ] pwsh, cmd (Windows) and bash, zsh, fish (Linux) start and work.
 - [ ] vim/nvim, htop/btop, less, tmux, ssh work without artifacts.
 - [ ] Basic `vttest` (cursor, erase, scroll regions) correct.
-- [ ] Resizing with a fullscreen program does not corrupt output.
-- [ ] Pasting 1 MB of text does not freeze the window.
-- [ ] Closing the tab kills the child process (and its tree on Windows). *(Windows ✅: `tests/integration.rs` closes a terminal running `cmd /c ping …`; the shell, `cmd` and `ping` are gone within seconds. Linux: not checked yet.)*
+- [ ] Resizing with a fullscreen program does not corrupt output. *(Linux ✅ nvim, htop, btop: `tests/linux.rs`; less and tmux pending.)*
+- [ ] Pasting 1 MB of text does not freeze the window. *(Linux, terminal level ✅: `tests/linux.rs`, nothing lost; in the window and the input editor: pending.)*
+- [ ] Closing the tab kills the child process (and its tree on Windows). *(Windows ✅: `tests/integration.rs` closes a terminal running `cmd /c ping …`; the shell, `cmd` and `ping` are gone within seconds. Linux ✅: `tests/linux.rs`, zsh and bash, with a background job and a grandchild.)*
 
 ## Open questions
 

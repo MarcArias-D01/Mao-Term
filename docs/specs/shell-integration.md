@@ -50,7 +50,7 @@ enum ShellState { Unknown, Prompt, Input, Running { started: Instant }, Finished
 
 ## Acceptance criteria
 
-- [ ] In pwsh, bash, zsh and fish: correct Prompt/Input/Running/Finished states, including Ctrl+C. *(pwsh: Windows ✅; bash 5.3 and zsh + powerlevel10k: Linux ✅ for prompt/command/exit marks; fish pending.)*
+- [ ] In pwsh, bash, zsh and fish: correct Prompt/Input/Running/Finished states, including Ctrl+C. *(pwsh: Windows ✅; bash 5.3 and zsh + powerlevel10k: Linux ✅ for prompt/command/exit marks, cwd and Ctrl+C (`tests/linux.rs`); fish pending.)*
 - [ ] cwd updates after `cd`, `pushd`, `z`/`zoxide`.
 - [x] Paths with spaces, Unicode and Windows drives (`C:\…`) work (URL-encoding in OSC 7). (Windows PowerShell 5.1 through ConPTY, `tests/integration.rs`: `mao dir ñ 日本 #1 %20 [x]`, `\\localhost\C$\Windows`, and a `subst` drive via `MAO_TEST_EXTRA_DIRS`. A share on this machine keeps its host: `file://localhost/C$/x` → `\\localhost\C$\x`.)
 - [ ] Custom prompts (oh-my-posh, starship) keep working.
