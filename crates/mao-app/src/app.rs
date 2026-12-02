@@ -4067,7 +4067,7 @@ fn spawn_terminal(
         SpawnOptions {
             program: config.shell.program.clone(),
             args: config.shell.args.clone(),
-            working_directory: cwd.filter(|p| p.is_dir()),
+            working_directory: cwd.filter(|p| p.is_dir()).or_else(default_cwd),
             scrollback: config.terminal.scrollback,
             palette,
             integration_dir: config
@@ -4087,6 +4087,94 @@ fn spawn_terminal(
         },
     )?;
     Ok(terminal)
+}
+
+/// Where a shell starts when no pane gives a folder: the folder Mao-Term was
+/// started in, unless that is just where the program lives (Start-menu and
+/// taskbar shortcuts start it in the install folder) or a system folder
+/// (`C:\Windows\System32` from Run, `/` from some launchers): then home.
+fn default_cwd() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .filter(|h| h.is_dir());
+    let Ok(cwd) = std::env::current_dir() else {
+        return home;
+    };
+    let exe = std::env::current_exe().ok();
+    let exe_dir = exe.as_deref().and_then(std::path::Path::parent);
+    let windows_dir = std::env::var_os("SystemRoot").map(PathBuf::from);
+    pick_start_dir(cwd, exe_dir, windows_dir.as_deref(), home)
+}
+
+/// [`default_cwd`]'s choice, without the environment (testable).
+fn pick_start_dir(
+    cwd: PathBuf,
+    exe_dir: Option<&std::path::Path>,
+    windows_dir: Option<&std::path::Path>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    // Windows paths ignore case (`C:\WINDOWS` vs `C:\Windows\system32`).
+    let key = |p: &std::path::Path| {
+        let s = p.to_string_lossy().trim_end_matches(['\\', '/']).to_owned();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    let here = key(&cwd);
+    let sep = std::path::MAIN_SEPARATOR;
+    let not_a_place = exe_dir.is_some_and(|d| key(d) == here)
+        || windows_dir
+            .map(key)
+            .is_some_and(|w| here == w || here.starts_with(&format!("{w}{sep}")))
+        || cwd.parent().is_none();
+    if not_a_place {
+        home.or(Some(cwd))
+    } else {
+        Some(cwd)
+    }
+}
+
+#[cfg(test)]
+mod start_dir_tests {
+    use super::pick_start_dir;
+    use std::path::{Path, PathBuf};
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcuts_and_run_start_at_home() {
+        let home = Some(PathBuf::from(r"C:\Users\me"));
+        let exe = Some(Path::new(r"C:\Users\me\AppData\Local\Mao-Term"));
+        let win = Some(Path::new(r"C:\WINDOWS"));
+        let pick = |cwd: &str| pick_start_dir(PathBuf::from(cwd), exe, win, home.clone());
+        // Start menu / taskbar: the install folder (any case, trailing slash).
+        assert_eq!(pick(r"C:\Users\me\AppData\Local\Mao-Term"), home);
+        assert_eq!(pick(r"c:\users\me\appdata\local\mao-term\"), home);
+        // Win+R: System32.
+        assert_eq!(pick(r"C:\Windows\system32"), home);
+        assert_eq!(pick(r"C:\"), home);
+        // Started from a terminal in a project: stay there.
+        assert_eq!(pick(r"D:\code\app"), Some(PathBuf::from(r"D:\code\app")));
+        assert_eq!(pick(r"C:\Windowsy"), Some(PathBuf::from(r"C:\Windowsy")));
+        assert_eq!(
+            pick(r"C:\Users\me\AppData\Local\Mao-Term\sub"),
+            Some(PathBuf::from(r"C:\Users\me\AppData\Local\Mao-Term\sub"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn launchers_start_at_home() {
+        let home = Some(PathBuf::from("/home/me"));
+        let pick = |cwd: &str| {
+            pick_start_dir(
+                PathBuf::from(cwd),
+                Some(Path::new("/usr/bin")),
+                None,
+                home.clone(),
+            )
+        };
+        assert_eq!(pick("/"), home);
+        assert_eq!(pick("/usr/bin"), home);
+        assert_eq!(pick("/home/me/code"), Some(PathBuf::from("/home/me/code")));
+    }
 }
 
 /// A folder for display, with the home folder as `~`.

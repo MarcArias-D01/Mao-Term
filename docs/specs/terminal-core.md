@@ -57,6 +57,10 @@ pub struct TerminalSession {
 - The `Term` lock is never held during I/O or GPU submit: the UI copies what it needs (damaged rows) and releases.
 - `Term` events (title, bell, clipboard, exit) → `UserEvent`.
 - Default shell: see the platforms table in `design.md`.
+- Initial cwd: the focused pane's folder (new tab/split); otherwise the folder Mao-Term was
+  started in, unless that is the program's own folder (Start-menu/taskbar shortcuts start it
+  in the install folder), the Windows folder (`Win+R` → System32) or a root: then the home
+  folder (`default_cwd` in `mao-app`).
 
 ## Performance
 
