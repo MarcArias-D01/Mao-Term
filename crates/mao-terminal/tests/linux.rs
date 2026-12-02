@@ -572,7 +572,7 @@ fn fullscreen_resize(program: &str, args: &[&str], quit: &'static [u8]) {
     let mut fresh = Session::spawn(program, args, None, size(90, 25));
     std::thread::sleep(Duration::from_secs(1));
     fresh.settle();
-    let want = fresh.screen();
+    let mut want = fresh.screen();
     fresh.term.write(quit);
 
     let mut s = Session::spawn(program, args, None, size(120, 35));
@@ -581,8 +581,13 @@ fn fullscreen_resize(program: &str, args: &[&str], quit: &'static [u8]) {
     for to in [size(60, 15), size(140, 40), size(90, 25)] {
         s.drag(to);
     }
-    let got = s.screen();
+    let mut got = s.screen();
     s.term.write(quit);
+    if program == "less" {
+        // Its prompt names the file only until the first repaint (then `:`).
+        want.pop();
+        got.pop();
+    }
     assert!(
         want.iter().any(|l| !l.is_empty()),
         "{program}: empty screen"
