@@ -40,7 +40,7 @@ Draw the terminal and UI on the GPU with minimal latency and zero cost when noth
 ## Acceptance criteria
 
 - [ ] Crisp text at 100%, 125%, 150%, 200% scale.
-- [ ] Emoji and CJK render with the fallback font and take 2 cells where appropriate. *(Windows 11: the fallback picks Segoe UI Emoji for 😀 ⚡ and Microsoft YaHei for 日本, in regular and bold — cosmic-text's "failed to find family" debug lines are intermediate steps; 2-cell alignment ✅ live. Whether color emoji are drawn or left blank: see Pending.)*
+- [x] Emoji and CJK render with the fallback font and take 2 cells where appropriate. (Windows 11, live: 😀 ⚡ drawn from Segoe UI Emoji (the old "COLR renders blank" note no longer holds), 日本 from Microsoft YaHei, two cells each, also in bold — cosmic-text's "failed to find family" debug lines are intermediate fallback steps.)
 - [ ] Moving the window between monitors with different DPI re-rasterizes correctly.
 - [ ] Idle with blinking cursor < 0.5% CPU.
 - [ ] Works on machines without a discrete GPU and in VMs (software/GL fallback if needed).
@@ -48,5 +48,4 @@ Draw the terminal and UI on the GPU with minimal latency and zero cost when noth
 ## Open questions
 
 - Default font? (candidates: JetBrains Mono, Cascadia Code — both OFL). Today: the configured family, falling back to installed monospace fonts (Cascadia Mono on Windows 11). Each candidate also matches its Nerd Fonts build (`<NameWithoutSpaces> Nerd Font Mono`, then `… Nerd Font`), since on Linux that is often the only one installed.
-- Color emoji: Segoe UI Emoji (COLR) renders blank through glyphon/swash; needs investigation.
 - Subpixel (ClearType) or grayscale-only antialiasing?
