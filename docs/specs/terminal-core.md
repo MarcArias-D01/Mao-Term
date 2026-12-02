@@ -71,7 +71,7 @@ pub struct TerminalSession {
 - [ ] Basic `vttest` (cursor, erase, scroll regions) correct.
 - [ ] Resizing with a fullscreen program does not corrupt output.
 - [ ] Pasting 1 MB of text does not freeze the window.
-- [ ] Closing the tab kills the child process (and its tree on Windows).
+- [ ] Closing the tab kills the child process (and its tree on Windows). *(Windows ✅: `tests/integration.rs` closes a terminal running `cmd /c ping …`; the shell, `cmd` and `ping` are gone within seconds. Linux: not checked yet.)*
 
 ## Open questions
 

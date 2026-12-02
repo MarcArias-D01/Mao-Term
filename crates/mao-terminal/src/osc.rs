@@ -197,9 +197,11 @@ fn parse_file_url(url: &str) -> Option<PathBuf> {
             && bytes[0] == b'/'
             && bytes[2] == b':'
             && bytes[1].is_ascii_alphabetic();
+        // A host and no drive is a share, even on this machine
+        // (`\\localhost\C$`, `\\<this PC>\share`).
         let p = if has_drive {
             path[1..].replace('/', "\\")
-        } else if is_foreign_host(host) {
+        } else if !host.is_empty() {
             format!("\\\\{host}{}", path.replace('/', "\\"))
         } else {
             path.replace('/', "\\")
@@ -335,7 +337,8 @@ mod tests {
     fn open_request() {
         let ev = scan(&[b"\x1b]7770;open;file://localhost/tmp/a%20b.md\x07"]);
         let expected = if cfg!(windows) {
-            PathBuf::from(r"\tmp\a b.md")
+            // A host and no drive: a share (PowerShell sends `file:///C:/…`).
+            PathBuf::from(r"\\localhost\tmp\a b.md")
         } else {
             PathBuf::from("/tmp/a b.md")
         };
@@ -344,10 +347,40 @@ mod tests {
     }
 
     #[test]
+    fn tricky_windows_paths_as_powershell_sends_them() {
+        // What `[System.Uri]::new($path).AbsoluteUri` produces.
+        let ev = scan(&[
+            b"\x1b]7;file:///C:/tmp/mao%20dir%20%C3%B1%20%E6%97%A5%E6%9C%AC%20%231%20%2520%20%5Bx%5D\x07",
+        ]);
+        let expected = if cfg!(windows) {
+            r"C:\tmp\mao dir ñ 日本 #1 %20 [x]"
+        } else {
+            "/C:/tmp/mao dir ñ 日本 #1 %20 [x]"
+        };
+        assert_eq!(ev, vec![ShellEvent::Cwd(PathBuf::from(expected))]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn share_on_this_machine_keeps_its_host() {
+        let ev = scan(&[b"\x1b]7;file://localhost/C$/Windows\x07"]);
+        assert_eq!(
+            ev,
+            vec![ShellEvent::Cwd(PathBuf::from(r"\\localhost\C$\Windows"))]
+        );
+        if let Some(name) = local_hostname() {
+            let url = format!("\x1b]7;file://{}/C$/x\x07", name.to_lowercase());
+            let ev = scan(&[url.as_bytes()]);
+            let expected = format!(r"\\{}\C$\x", name.to_lowercase());
+            assert_eq!(ev, vec![ShellEvent::Cwd(PathBuf::from(expected))]);
+        }
+    }
+
+    #[test]
     fn unix_cwd_with_host() {
         let ev = scan(&[b"\x1b]7;file://localhost/home/m/%C3%B1\x07"]);
         let expected = if cfg!(windows) {
-            PathBuf::from(r"\home\m\ñ")
+            PathBuf::from(r"\\localhost\home\m\ñ")
         } else {
             PathBuf::from("/home/m/ñ")
         };

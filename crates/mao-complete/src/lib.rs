@@ -356,17 +356,14 @@ impl Engine {
         if !req.paths {
             return;
         }
+        // The command decides PowerShell's wildcard escaping (`quote_arg`).
+        let ctx = tokenize::command_at(req.line, req.cursor, req.quoting);
+        let command = ctx.previous.first().map(|t| t.text.as_str());
         items.extend(
             paths::complete(token, req.cwd, dirs_only)
                 .into_iter()
                 .map(|p| {
-                    let insert = if p.insert.contains(char::is_whitespace)
-                        || p.insert.contains(['\'', '"', '$', '`', '&', '(', ')'])
-                    {
-                        req.quoting.quote(&p.insert)
-                    } else {
-                        p.insert
-                    };
+                    let insert = req.quoting.quote_arg(&p.insert, command);
                     Item {
                         insert,
                         label: if p.is_dir {

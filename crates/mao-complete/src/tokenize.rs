@@ -22,7 +22,43 @@ impl Quoting {
 
     /// Quotes `s` if it contains characters the shell would split or interpret.
     pub fn quote(self, s: &str) -> String {
-        let needs = s.is_empty()
+        if !self.needs_quotes(s) {
+            return s.to_owned();
+        }
+        match self {
+            Self::PowerShell => format!("'{}'", s.replace('\'', "''")),
+            Self::Posix => format!("'{}'", s.replace('\'', r"'\''")),
+        }
+    }
+
+    /// Like [`Quoting::quote`], for an argument of `command`. PowerShell's path
+    /// cmdlets (`cd`, `ls`, `cat`…) read it as a wildcard pattern, so `[`, `]`
+    /// and `` ` `` are escaped too; native programs get them as they are.
+    pub fn quote_arg(self, s: &str, command: Option<&str>) -> String {
+        let wildcard = self == Self::PowerShell
+            && s.contains(['[', ']', '`'])
+            && command.is_some_and(is_wildcard_path_cmdlet);
+        if !wildcard {
+            return self.quote(s);
+        }
+        let mut out = String::from("'");
+        for c in s.chars() {
+            match c {
+                '[' | ']' | '`' => {
+                    out.push('`');
+                    out.push(c);
+                }
+                '\'' => out.push_str("''"),
+                _ => out.push(c),
+            }
+        }
+        out.push('\'');
+        out
+    }
+
+    fn needs_quotes(self, s: &str) -> bool {
+        s.is_empty()
+            || (self == Self::PowerShell && (s.starts_with(['-', '@'])))
             || s.chars().any(|c| {
                 c.is_whitespace()
                     || matches!(
@@ -40,16 +76,61 @@ impl Quoting {
                             | '#'
                             | '{'
                             | '}'
+                            | ','
+                            | '['
+                            | ']'
+                            | '*'
+                            | '?'
+                            | '!'
                     )
-            });
-        if !needs {
-            return s.to_owned();
-        }
-        match self {
-            Self::PowerShell => format!("'{}'", s.replace('\'', "''")),
-            Self::Posix => format!("'{}'", s.replace('\'', r"'\''")),
-        }
+            })
     }
+}
+
+/// PowerShell cmdlets (and default aliases) whose positional path is a wildcard.
+fn is_wildcard_path_cmdlet(command: &str) -> bool {
+    const CMDLETS: &[&str] = &[
+        "cd",
+        "chdir",
+        "sl",
+        "set-location",
+        "pushd",
+        "push-location",
+        "ls",
+        "dir",
+        "gci",
+        "get-childitem",
+        "cat",
+        "gc",
+        "type",
+        "get-content",
+        "rm",
+        "del",
+        "erase",
+        "rd",
+        "rmdir",
+        "ri",
+        "remove-item",
+        "cp",
+        "copy",
+        "cpi",
+        "copy-item",
+        "mv",
+        "move",
+        "mi",
+        "move-item",
+        "gi",
+        "get-item",
+        "ii",
+        "invoke-item",
+        "test-path",
+        "rvpa",
+        "resolve-path",
+        "ren",
+        "rni",
+        "rename-item",
+    ];
+    CMDLETS.contains(&command.to_ascii_lowercase().as_str())
 }
 
 /// A word of the command line, with quotes removed.
@@ -199,5 +280,18 @@ mod tests {
         assert_eq!(Quoting::Posix.quote("a b"), "'a b'");
         assert_eq!(Quoting::PowerShell.quote("it's"), "'it''s'");
         assert_eq!(Quoting::Posix.quote("plain.txt"), "plain.txt");
+        // Checked against Windows PowerShell 5.1 (`cd <this>` lands in the dir).
+        let ps = Quoting::PowerShell;
+        assert_eq!(ps.quote("a,b"), "'a,b'");
+        assert_eq!(ps.quote("@x"), "'@x'");
+        assert_eq!(ps.quote("-dash"), "'-dash'");
+        assert_eq!(ps.quote("n#1"), "'n#1'");
+        assert_eq!(ps.quote_arg("b [x]", Some("cd")), "'b `[x`]'");
+        assert_eq!(ps.quote_arg("b[x]", Some("Set-Location")), "'b`[x`]'");
+        assert_eq!(ps.quote_arg("it's [1]", Some("cat")), "'it''s `[1`]'");
+        // Native programs take the name as is.
+        assert_eq!(ps.quote_arg("b[x]", Some("code")), "'b[x]'");
+        assert_eq!(ps.quote_arg("a b", Some("cd")), "'a b'");
+        assert_eq!(Quoting::Posix.quote_arg("b[x]", Some("cd")), "'b[x]'");
     }
 }

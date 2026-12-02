@@ -542,7 +542,10 @@ impl Win {
         let Some(pane) = self.ws.panes.get(&id) else {
             return;
         };
-        let line = format!("cd {}", pane.quoting().quote(&dir.display().to_string()));
+        let dir = pane
+            .quoting()
+            .quote_arg(&dir.display().to_string(), Some("cd"));
+        let line = format!("cd {dir}");
         if !pane.editor_active(config.input.editor) {
             // A server without prompt marks: its shell reads the keys itself.
             if pane.remote.is_some() {

@@ -56,7 +56,7 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 ## Acceptance criteria
 
 - [ ] `git ch` → suggests `checkout`; `git checkout ` → shows branches.
-- [ ] `cd ` → shows only directories in the cwd; paths with spaces are quoted correctly per shell.
+- [ ] `cd ` → shows only directories in the cwd; paths with spaces are quoted correctly per shell. *(Quoting ✅ for Windows PowerShell 5.1, checked live: spaces, `'`, `#`, `,`, leading `@`/`-`, `!`, Unicode; `[`/`]` are also backtick-escaped for path cmdlets such as `cd`/`ls`/`cat` (`Quoting::quote_arg`), not for native programs. Directory-only listing not re-checked.)*
 - [ ] `cargo ` → subcommands with descriptions.
 - [ ] A command previously run in this cwd appears as ghost text when typing its prefix.
 - [ ] Entering `vim` disables the editor and keys go raw.
