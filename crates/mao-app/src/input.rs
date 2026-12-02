@@ -17,6 +17,15 @@ pub fn modifiers(state: ModifiersState) -> Modifiers {
     }
 }
 
+/// `Ctrl+V` alone. It pastes in Mao-Term's input editor, and on Windows
+/// outside full-screen programs too (vim uses it for block select).
+pub fn is_ctrl_v(event: &KeyEvent, mods: Modifiers) -> bool {
+    mods.ctrl
+        && !mods.shift
+        && !mods.alt
+        && matches!(event.key_without_modifiers(), WKey::Character(c) if c.eq_ignore_ascii_case("v"))
+}
+
 /// Default keybindings. Resolved before anything reaches the PTY.
 pub fn action_for(event: &KeyEvent, mods: Modifiers) -> Option<Action> {
     let Modifiers { shift, alt, ctrl } = mods;

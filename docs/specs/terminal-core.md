@@ -35,7 +35,7 @@ A correct and fast terminal session: spawn a shell in a PTY, interpret its outpu
 | Action | Default shortcut |
 |---|---|
 | Copy | `Ctrl+Shift+C` (and copy-on-select, optional) |
-| Paste | `Ctrl+Shift+V`, right click (Windows) |
+| Paste | `Ctrl+Shift+V`, `Shift+Insert`, right click (Windows); `Ctrl+V` in the input editor, and on Windows anywhere except full-screen programs (vim keeps its block select) |
 | Scroll | wheel, `Shift+PgUp/PgDn` |
 | Search buffer | `Ctrl+Shift+F` |
 | Font zoom | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |

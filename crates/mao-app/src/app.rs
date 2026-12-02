@@ -1694,6 +1694,16 @@ impl Win {
                 _ => Flow::Continue,
             };
         }
+        // Windows: Ctrl+V pastes (like Windows Terminal), except in full-screen
+        // programs such as vim, where it has its own meaning.
+        if cfg!(windows)
+            && input::is_ctrl_v(event, mods)
+            && let Some(pane) = self.ws.panes.get_mut(&id)
+            && !pane.terminal.modes().alt_screen
+        {
+            pane.paste(self.clipboard.as_mut());
+            return Flow::Continue;
+        }
         if let Some(key) = input::terminal_key(event)
             && let Some(pane) = self.ws.panes.get_mut(&id)
         {
@@ -1712,7 +1722,9 @@ impl Win {
         let Some(id) = self.ws.focused_id() else {
             return Flow::Continue;
         };
-        match input::action_for(event, mods) {
+        let action = input::action_for(event, mods)
+            .or_else(|| input::is_ctrl_v(event, mods).then_some(Action::Paste));
+        match action {
             // Ctrl+C: copy a selection, else clear the line (like shells do).
             Some(Action::CopyOrInterrupt) => {
                 let Some(pane) = self.ws.panes.get_mut(&id) else {
