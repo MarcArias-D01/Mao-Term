@@ -13,7 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-arboard = "3.7.0"
+# Wayland: without data-control it uses Xwayland, whose clipboard is not in
+# sync with native windows (empty or stale pastes on Hyprland).
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
 mao-agents.workspace = true
 mao-complete.workspace = true
 mao-config.workspace = true
