@@ -1,6 +1,6 @@
 # Spec: Remote sessions (SSH)
 
-- **Status:** Done (v1; `dash` and the password-only message on Windows untested)
+- **Status:** Done (v1; `dash` untested)
 - **Milestone:** Post-M7 (after [ssh-manager](ssh-manager.md))
 - **Crates:** `mao-remote` (new), `mao-terminal`, `mao-sysmon`, `mao-agents`, `mao-fs`, `mao-app`
 - **Related:** [ssh-manager](ssh-manager.md), [shell-integration](shell-integration.md), [file-tree](file-tree.md), [system-monitor](system-monitor.md), [agents-panel](agents-panel.md), [ADR 0009](../decisions/0009-remote-data-channel.md)
@@ -141,12 +141,12 @@ always labeled so you know which machine you are looking at.
 - [x] A remote OSC 7 path is never used as a local path (new pane / file tree).
 - [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [x] Windows client with key auth: works. (Windows 11, real servers, key without passphrase, no ssh-agent: panes, files, monitor and agents.)
-- [ ] Password-only server on a Windows client: clear *Needs key-based login* message.
+- [x] Password-only server on a Windows client: clear *Needs key-based login* message. (Live: the pane asks for the password; the side channel closes with `NeedsKeyLogin` and the panels say so.)
 - [x] No remote pane → 0 extra threads, 0% idle CPU. Measured with a remote pane too (release, 10 s idle): explorer 2 ticks, agents 13, monitor showing the server 7 (local sampling stops meanwhile).
 
 ## Pending
 
-- Testing the agent script with `dash`/busybox, and the *Needs key-based login* message on a Windows client.
+- Testing the agent script with `dash`/busybox.
 
 ## Open questions
 
