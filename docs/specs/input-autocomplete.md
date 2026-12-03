@@ -16,8 +16,9 @@ Make typing commands fast: as you type, the terminal suggests how to complete it
 - Free cursor, word movement (`Ctrl+←/→`), home/end, selection with Shift and mouse.
 - Undo/redo, copy/cut/paste.
 - Multiline (`Shift+Enter`), with per-shell line continuation. *(Pasting several lines ✅: they stay in
-  the editor and are submitted as one bracketed paste; more lines than the box shows (8), or a shell
-  without bracketed paste, go straight to the shell. `Shift+Enter` pending.)*
+  the editor and are submitted as one bracketed paste, or line by line for a shell without it, e.g.
+  Windows PowerShell 5.1; more lines than the box shows (8) go straight to the shell. `Shift+Enter`
+  pending.)*
 - History (`↑/↓`) filtered by prefix; incremental search (`Ctrl+R`).
 - Basic syntax highlighting (command, flags, strings, valid/invalid paths).
 

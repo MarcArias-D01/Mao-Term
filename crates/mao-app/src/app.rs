@@ -1852,7 +1852,8 @@ impl Win {
         pane.terminal.scroll_to_bottom();
         pane.terminal.clear_selection();
         if line.contains('\n') {
-            // As one paste: the shell must not run it line by line.
+            // As one paste: the shell must not run it line by line. Without
+            // bracketed paste it does, as if each line were typed.
             pane.terminal.paste(line);
             pane.terminal.write(&b"\r"[..]);
         } else {
@@ -1890,12 +1891,13 @@ impl Win {
             );
             return;
         }
-        if text.contains('\n')
-            && !queueing
-            && (lines > MAX_INPUT_ROWS || !pane.terminal.modes().bracketed_paste)
-        {
-            // More than the input box shows, or a shell that would run each
-            // line on its own: hand everything to the shell as a regular paste.
+        // Lines that fit stay in the box, even for a shell without bracketed
+        // paste (Windows PowerShell 5.1): it runs them one by one on Enter
+        // (`submit`), instead of running the first ones now and keeping the
+        // last one hidden in its own line editor.
+        if text.contains('\n') && !queueing && lines > MAX_INPUT_ROWS {
+            // More than the input box shows: hand everything to the shell as
+            // a regular paste.
             let typed = pane.editor.line.take();
             pane.editor = crate::editor::PromptEditor::default();
             pane.shell = ShellState::Running;
