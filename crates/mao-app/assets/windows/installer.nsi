@@ -328,7 +328,33 @@ FunctionEnd
 
 ; 5. Choose install directoy page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
+
+; Mao-Term: the installer runs without admin rights (per-user, ADR 0007), so a
+; folder like `C:\Program Files` fails later with "Error opening file for
+; writing". Check now that the folder can be written, and stay on the page if not.
+Function DirectoryLeave
+    StrCpy $R1 0
+    ${IfNot} ${FileExists} "$INSTDIR\*.*"
+        StrCpy $R1 1 ; created here for the check only
+    ${EndIf}
+    ClearErrors
+    CreateDirectory "$INSTDIR"
+    FileOpen $R0 "$INSTDIR\.mao-term-write-test" w
+    ${If} ${Errors}
+        ${If} $R1 == 1
+            RMDir "$INSTDIR"
+        ${EndIf}
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Mao-Term installs for your user only, without administrator rights, so it cannot write to:$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\nChoose a folder you own, such as the default:$\r$\n$LOCALAPPDATA\${PRODUCTNAME}"
+        Abort
+    ${EndIf}
+    FileClose $R0
+    Delete "$INSTDIR\.mao-term-write-test"
+    ${If} $R1 == 1
+        RMDir "$INSTDIR"
+    ${EndIf}
+FunctionEnd
 
 ; 6. Start menu shortcut page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
