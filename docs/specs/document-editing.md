@@ -42,7 +42,7 @@ document tab, without opening another editor. Not an IDE: a solid, fast plain-te
 
 - Multiple carets, code folding, LSP / completion, minimap, vim/emacs keymaps (Future, maybe never).
 - Rendered-Markdown editing (edit in *Source* view).
-- Remote files ([remote-sessions](remote-sessions.md) v1 is read-only for files).
+- Remote files: see [remote-editing](remote-editing.md) (same editor, saved to the server).
 - Creating files from the editor (*Edit SSH config* creates `~/.ssh/config` before opening it).
 
 ## Behavior

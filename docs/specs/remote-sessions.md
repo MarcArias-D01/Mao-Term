@@ -23,7 +23,7 @@ always labeled so you know which machine you are looking at.
   a small POSIX `sh` script that answers requests on stdin/stdout. Nothing installed on the
   server for this.
 - **File tree**: shows the server's files for a focused remote pane: expand folders, open a file
-  in a document pane (read-only, ≤ 8 MB), *Copy path*, drag a path into the terminal, `cd` on
+  in a document pane (≤ 8 MB; editable when writable, see [remote-editing](remote-editing.md)), *Copy path*, drag a path into the terminal, `cd` on
   double click (types `cd <path>` into the remote shell).
 - **Live server files**: a server file shown in the active tab is checked every 2 s while a pane
   is still connected to its server; what was appended is added to the view (logs grow like
@@ -41,7 +41,7 @@ always labeled so you know which machine you are looking at.
 
 ## Out of scope
 
-- Writing remote files, upload/download, drag & drop between machines (Future).
+- Creating/deleting remote files, upload/download, drag & drop between machines (Future). Editing: [remote-editing](remote-editing.md).
 - Non-Linux servers for the monitor (macOS/BSD/Windows servers: files and agents only if `sh`, `ls`,
   `ps` exist; monitor shows *not supported*).
 - Nested hops typed inside the remote shell (`ssh a` then `ssh b` on `a`): we see only `a`.
@@ -79,7 +79,7 @@ always labeled so you know which machine you are looking at.
   there is no recursion. *Uninstall* removes the block and the folder; if the rc wasn't touched
   since, it is restored byte for byte from the copy kept at install time.
 - Maō announces the result (and to reconnect or `exec $SHELL -l` to start using it).
-- `mao open <file>` on the server opens that server file in the viewer, read-only.
+- `mao open <file>` on the server opens that server file in the viewer (editable as from the tree).
 - With it, the remote shell also sends prompt marks, used for following folders and for Maō's
   long-command notices. Mao-Term's input editor and bottom box stay **off** in a remote pane (the
   server's prompt shows as in any terminal, and keys — Tab included — go to the server's shell,
@@ -122,7 +122,7 @@ always labeled so you know which machine you are looking at.
   (`Tree::needs_listing`), no watcher: a folder is listed again when re-opened, and while the
   Files panel shows a server its folders on screen are listed again every 3 s in place (the old
   listing stays until the new one arrives; an unchanged one causes no redraw). Server files open
-  from a copy in `<temp>/mao-term-remote/<host>/…`, read-only (`DocPane::remote`).
+  from a copy in `<temp>/mao-term-remote/<host>/…` (`DocPane::remote`), saved back through the channel ([remote-editing](remote-editing.md)).
 - **Following** (`Remotes`, `Needs::follow`): the agent's `tail <offset> <max> <path>` replies with
   the file's size and only the bytes past `offset` (base64), capped so the copy stays ≤ 8 MB. New
   bytes are appended to the local copy, and the viewer's own watcher reloads it — no second

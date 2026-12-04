@@ -1,6 +1,6 @@
 # ADR 0012: Saving server files through the panel data channel
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
 
 ## Context
@@ -31,8 +31,10 @@ with small line limits (busybox) cope.
 - ✅ No extra login, works with any config the panels work with; conflict check and replace
   happen on the server, atomically where the file system allows.
 - ✅ No new dependency; the client only adds the `cksum` CRC (a few lines).
-- ❌ Slow for big files: POSIX `read` takes a pipe byte by byte (~1 s per MB, depending on the
-  server). Fine for configs and scripts; the 8 MB limit bounds it.
+- ❌ Slower than a raw copy for big files: POSIX `read` takes a pipe byte by byte (measured 2 MB in
+  0.83 s to a local `sshd`; depends on the server). Fine for configs and scripts; the 8 MB limit
+  bounds it.
+- ✅ The channel writes requests from its own thread, so even a large save never blocks the UI.
 - ⚠️ The script now writes user files: every path must be quoted, temporary files cleaned up on
   every failure, and the agent tested under `dash` and `bash`. The script's header ("nothing is
   installed or written") changes to say what it writes and when.

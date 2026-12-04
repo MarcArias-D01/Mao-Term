@@ -7,8 +7,83 @@
 #   @@mao-<nonce>-begin <id>
 #   ...body...
 #   @@mao-<nonce>-end <id> <exit status>
-# POSIX sh only (dash, busybox ash); nothing is installed or written.
+# POSIX sh only (dash, busybox ash). Nothing is installed or written, except
+# by `install`/`uninstall` (explicit) and `open`/`put`/`commit` (saving a file
+# the user edited: docs/decisions/0012-saving-server-files.md).
 export LC_ALL=C
+
+# "<crc>.<size>" of a file (POSIX cksum), to tell versions apart.
+mao_sum() {
+    # shellcheck disable=SC2046
+    set -- $(cksum < "$1" 2>/dev/null) && echo "$1.$2"
+}
+
+# The upload being saved (one at a time): open sets these, put fills
+# $up_tmp, commit replaces $up_path with it.
+up_path= up_tmp= up_same= up_err= up_bad=
+
+mao_open() {
+    up_path=$1 up_tmp= up_same= up_err= up_bad=
+    if [ ! -f "$1" ]; then
+        up_err="not a regular file"
+    elif [ ! -w "$1" ]; then
+        up_err="permission denied"
+    elif up_tmp=$(mktemp "$(dirname -- "$1")/.$(basename -- "$1").mao-XXXXXX" 2>/dev/null); then
+        # Next to the file: it can replace it in one step, with its mode.
+        up_same=1
+        cp -p -- "$1" "$up_tmp" 2>/dev/null
+        : > "$up_tmp"
+    elif ! up_tmp=$(mktemp "${TMPDIR:-/tmp}/mao-up.XXXXXX" 2>/dev/null); then
+        up_tmp=
+        up_err="cannot create a temporary file"
+    fi
+    [ -z "$up_err" ] || { echo "$up_err"; return 1; }
+}
+
+mao_put() {
+    if [ -n "$up_tmp" ] && [ -z "$up_bad" ]; then
+        printf '%s\n' "$1" | base64 -d >> "$up_tmp" 2>/dev/null || up_bad=1
+    fi
+    [ -z "$up_bad" ]
+}
+
+# commit <expected crc.size, or - to overwrite> <sent crc.size>
+mao_commit() {
+    exp=${1%% *}
+    sent=${1#* }
+    st=1
+    if [ -n "$up_err" ]; then
+        echo "$up_err"
+    elif [ -z "$up_tmp" ]; then
+        echo "nothing to save"
+    elif [ -n "$up_bad" ] || [ "$(mao_sum "$up_tmp")" != "$sent" ]; then
+        echo "the upload arrived garbled"
+    elif [ "$exp" != - ] && [ "$(mao_sum "$up_path")" != "$exp" ]; then
+        echo "conflict"
+    elif [ -n "$up_same" ] && [ ! -L "$up_path" ] && [ -O "$up_path" ] 2>/dev/null \
+        && [ "$(ls -ld -- "$up_path" | awk '{print $2}')" = 1 ]; then
+        # Our own plain file: replaced in one step (never half written).
+        if err=$(mv -f -- "$up_tmp" "$up_path" 2>&1); then
+            up_tmp=
+            st=0
+        else
+            echo "${err:-cannot replace the file}"
+        fi
+    else
+        # A link, someone else's file or a folder we can't write: rewritten
+        # in place, so links, owner and ACLs stay as they are.
+        if err=$(cat -- "$up_tmp" 2>&1 > "$up_path"); then
+            st=0
+        else
+            echo "${err:-cannot write the file}"
+        fi
+    fi
+    [ -n "$up_tmp" ] && rm -f -- "$up_tmp"
+    up_path= up_tmp= up_same= up_err= up_bad=
+    [ $st -eq 0 ] && echo saved
+    return $st
+}
+
 echo "@@mao-$MAO_NONCE-ready"
 while IFS= read -r line; do
     id=${line%% *}
@@ -35,11 +110,29 @@ while IFS= read -r line; do
             fi
             ;;
         cat)
-            # cat <max bytes> <path>: base64, so any bytes survive the framing.
+            # cat <max bytes> <path>: "<size> <w|->" (writable by us), then
+            # the bytes in base64, so any bytes survive the framing.
             max=${arg%% *}
             path=${arg#"$max"}
             path=${path# }
-            head -c "$max" -- "$path" | base64
+            if [ -f "$path" ] && [ -r "$path" ]; then
+                size=$(wc -c < "$path")
+                if [ -w "$path" ]; then w=w; else w=-; fi
+                echo "$((size + 0)) $w"
+                head -c "$max" -- "$path" | base64
+            else
+                echo "cannot read $path"
+                false
+            fi
+            ;;
+        open)
+            mao_open "$arg"
+            ;;
+        put)
+            mao_put "$arg"
+            ;;
+        commit)
+            mao_commit "$arg"
             ;;
         tail)
             # tail <offset> <max bytes> <path>: the size, then what follows

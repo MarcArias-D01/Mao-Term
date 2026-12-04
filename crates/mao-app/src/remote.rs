@@ -2,11 +2,11 @@
 //! only while a panel needs that server, closed 30 s after the last use.
 //! See `docs/specs/remote-sessions.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mao_remote::parse::{self, Entry, Metrics};
+use mao_remote::parse::{self, Cksum, Entry, Metrics, ReadFile};
 use mao_remote::{Channel, Closed, Event, Request};
 use mao_sysmon::{ProcInfo, Snapshot};
 
@@ -15,6 +15,9 @@ const SAMPLE: Duration = Duration::from_secs(2);
 /// How often the folders the file tree shows are listed again (a server has
 /// no watcher: new files show up within this long).
 const RELIST: Duration = Duration::from_secs(3);
+/// Raw bytes per `put` line when saving (48 KiB of base64: short enough for
+/// any shell's `read`, a multiple of 3 so each line decodes on its own).
+const PUT_CHUNK: usize = 36 * 1024;
 /// How often a server file shown in a document pane is checked for growth.
 const FOLLOW: Duration = Duration::from_secs(2);
 /// A channel nobody needs is closed after this long.
@@ -72,6 +75,36 @@ struct Follow {
     restart: bool,
     in_flight: bool,
     next: Instant,
+    /// `cksum` of what the viewer has (= the server version an edit starts
+    /// from): a save only replaces the file if it is still this.
+    sum: Cksum,
+}
+
+/// A save of a server file, waiting or under way.
+struct Upload {
+    path: String,
+    version: u64,
+    bytes: Vec<u8>,
+    /// Replace whatever is on the server (the user chose to after a conflict).
+    overwrite: bool,
+}
+
+/// Why a server file wasn't saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveError {
+    /// Changed on the server since it was read.
+    Conflict,
+    Failed(String),
+}
+
+/// How a save ended (for the document pane showing `path`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Saved {
+    pub path: String,
+    /// The edit version the pane asked to save.
+    pub version: u64,
+    /// The bytes now on the server (for the local copy), or why not.
+    pub result: Result<Vec<u8>, SaveError>,
 }
 
 /// New contents of a followed server file, for its local copy.
@@ -109,7 +142,13 @@ struct Conn {
     updated: HashSet<String>,
     next_relist: Instant,
     /// Files read for the document viewer, waiting to be opened.
-    reads: Vec<(String, Result<Vec<u8>, String>)>,
+    reads: Vec<(String, Result<ReadFile, String>)>,
+    /// The save under way (one at a time: the agent keeps its state) and
+    /// those waiting for it.
+    uploading: Option<Upload>,
+    uploads: VecDeque<Upload>,
+    /// Saves that ended, for the document panes.
+    saved: Vec<Saved>,
     /// Files read for the viewer, by path, followed while shown.
     follows: HashMap<String, Follow>,
     /// What followed files gained, waiting to be written to their copies.
@@ -142,6 +181,9 @@ impl Conn {
             updated: HashSet::new(),
             next_relist: now + RELIST,
             reads: Vec::new(),
+            uploading: None,
+            uploads: VecDeque::new(),
+            saved: Vec::new(),
             follows: HashMap::new(),
             grown: Vec::new(),
             shell: None,
@@ -154,6 +196,70 @@ impl Conn {
     fn flush(&mut self) {
         for req in std::mem::take(&mut self.queue) {
             self.send(req);
+        }
+    }
+
+    /// Sends `req` now if the channel is ready, else when it is.
+    fn queue(&mut self, req: Request) {
+        self.queue.push(req);
+        if self.state == State::Ready {
+            self.flush();
+        }
+    }
+
+    /// Starts the next waiting save, if none is under way.
+    fn next_upload(&mut self) {
+        if self.uploading.is_some() {
+            return;
+        }
+        let Some(up) = self.uploads.pop_front() else {
+            return;
+        };
+        let expected = if up.overwrite {
+            None
+        } else if let Some(f) = self.follows.get(&up.path) {
+            Some(f.sum.to_string())
+        } else {
+            // Never read (shouldn't happen): don't overwrite blindly.
+            self.saved.push(Saved {
+                path: up.path,
+                version: up.version,
+                result: Err(SaveError::Failed("read it again first (F5)".into())),
+            });
+            return self.next_upload();
+        };
+        let mut sent = Cksum::default();
+        sent.update(&up.bytes);
+        self.queue(Request::Open(up.path.clone()));
+        for chunk in up.bytes.chunks(PUT_CHUNK) {
+            self.queue(Request::Put(parse::base64_encode(chunk)));
+        }
+        self.queue(Request::Commit {
+            expected,
+            sent: sent.to_string(),
+        });
+        self.uploading = Some(up);
+    }
+
+    /// Ends every save with `msg` (the channel is gone).
+    fn fail_uploads(&mut self, msg: &str) {
+        self.queue.retain(|r| {
+            !matches!(
+                r,
+                Request::Open(_) | Request::Put(_) | Request::Commit { .. }
+            )
+        });
+        for up in self
+            .uploading
+            .take()
+            .into_iter()
+            .chain(self.uploads.drain(..))
+        {
+            self.saved.push(Saved {
+                path: up.path,
+                version: up.version,
+                result: Err(SaveError::Failed(msg.to_owned())),
+            });
         }
     }
 
@@ -246,14 +352,17 @@ impl Remotes {
                         conn.state = State::Connecting;
                         tracing::debug!(host, "remote channel opening");
                     }
-                    Err(e) => conn.state = State::Failed(format!("cannot run ssh: {e}")),
+                    Err(e) => {
+                        conn.state = State::Failed(format!("cannot run ssh: {e}"));
+                        conn.fail_uploads("cannot run ssh");
+                    }
                 }
             }
         }
         let mut wake: Option<Instant> = first_wake;
         let mut soon = |t: Instant| wake = Some(wake.map_or(t, |w| w.min(t)));
         self.conns.retain(|host, conn| {
-            if needs.wants(host) || !conn.queue.is_empty() {
+            if needs.wants(host) || !conn.queue.is_empty() || conn.uploading.is_some() {
                 return true;
             }
             if now.saturating_duration_since(conn.last_needed) >= IDLE {
@@ -394,23 +503,58 @@ impl Remotes {
                 }
                 Request::Read { path, max } => {
                     let data = if ok {
-                        parse::base64(&body).ok_or_else(|| "garbled reply".to_owned())
+                        parse::read(&body).ok_or_else(|| "garbled reply".to_owned())
                     } else {
                         Err("cannot read it".to_owned())
                     };
-                    if let Ok(bytes) = &data {
+                    if let Ok(file) = &data {
+                        let mut sum = Cksum::default();
+                        sum.update(&file.bytes);
                         conn.follows.insert(
                             path.clone(),
                             Follow {
-                                offset: bytes.len() as u64,
+                                offset: file.bytes.len() as u64,
                                 limit: max,
                                 restart: false,
                                 in_flight: false,
                                 next: now + FOLLOW,
+                                sum,
                             },
                         );
                     }
                     conn.reads.push((path, data));
+                }
+                Request::Open(_) | Request::Put(_) => return false,
+                Request::Commit { .. } => {
+                    let Some(up) = conn.uploading.take() else {
+                        return false;
+                    };
+                    let result = if ok {
+                        // The viewer's copy becomes what was written: follow from there.
+                        if let Some(f) = conn.follows.get_mut(&up.path) {
+                            f.sum = Cksum::default();
+                            f.sum.update(&up.bytes);
+                            f.offset = up.bytes.len() as u64;
+                            f.restart = false;
+                            f.next = now + FOLLOW;
+                        }
+                        Ok(up.bytes)
+                    } else if body.trim() == "conflict" {
+                        Err(SaveError::Conflict)
+                    } else {
+                        let why = body.lines().next().unwrap_or("").trim();
+                        Err(SaveError::Failed(if why.is_empty() {
+                            "the server refused it".into()
+                        } else {
+                            why.to_owned()
+                        }))
+                    };
+                    conn.saved.push(Saved {
+                        path: up.path,
+                        version: up.version,
+                        result,
+                    });
+                    conn.next_upload();
                 }
                 Request::Tail { path, offset, .. } => {
                     let Some(f) = conn.follows.get_mut(&path) else {
@@ -436,6 +580,10 @@ impl Remotes {
                         return false;
                     }
                     f.offset += bytes.len() as u64;
+                    if f.restart {
+                        f.sum = Cksum::default();
+                    }
+                    f.sum.update(&bytes);
                     conn.grown.push(Grown {
                         path,
                         replace: std::mem::take(&mut f.restart),
@@ -452,6 +600,7 @@ impl Remotes {
                 for f in conn.follows.values_mut() {
                     f.in_flight = false;
                 }
+                conn.fail_uploads("connection lost");
                 conn.state = match reason {
                     Closed::NeedsKeyLogin => State::NeedsKeyLogin,
                     Closed::Failed(msg) => State::Failed(msg),
@@ -533,8 +682,33 @@ impl Remotes {
             .unwrap_or_default()
     }
 
+    /// Saves `bytes` as the server file `path` (the edit `version` of its
+    /// pane), if the file is still the version the viewer has, or in any case
+    /// with `overwrite`. The outcome comes back through [`Self::take_saved`].
+    pub fn save(&mut self, host: &str, path: &str, bytes: Vec<u8>, version: u64, overwrite: bool) {
+        let conn = self
+            .conns
+            .entry(host.to_owned())
+            .or_insert_with(|| Conn::new(Instant::now()));
+        conn.uploads.push_back(Upload {
+            path: path.to_owned(),
+            version,
+            bytes,
+            overwrite,
+        });
+        conn.next_upload();
+    }
+
+    /// Saves that ended since the last call.
+    pub fn take_saved(&mut self, host: &str) -> Vec<Saved> {
+        self.conns
+            .get_mut(host)
+            .map(|c| std::mem::take(&mut c.saved))
+            .unwrap_or_default()
+    }
+
     /// Files read since the last call: (path, contents or error).
-    pub fn take_reads(&mut self, host: &str) -> Vec<(String, Result<Vec<u8>, String>)> {
+    pub fn take_reads(&mut self, host: &str) -> Vec<(String, Result<ReadFile, String>)> {
         self.conns
             .get_mut(host)
             .map(|c| std::mem::take(&mut c.reads))

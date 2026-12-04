@@ -170,8 +170,12 @@ pub struct DocPane {
     last_click: Option<(Instant, edit::Pos, u8)>,
     /// Close the pane once the save in flight succeeds.
     pub close_when_saved: bool,
-    /// A server file (`host:path`) shown from a local copy: read-only.
+    /// A server file (`host:path`) shown from a local copy; saved back to
+    /// the server (docs/specs/remote-editing.md).
     pub remote: Option<String>,
+    /// Why a server file can't be edited (no permission, cut at the limit);
+    /// `None` = editable.
+    pub remote_lock: Option<&'static str>,
 }
 
 impl DocPane {
@@ -215,6 +219,7 @@ impl DocPane {
             last_click: None,
             close_when_saved: false,
             remote: None,
+            remote_lock: None,
         }
     }
 
@@ -243,7 +248,8 @@ impl DocPane {
         if let Some(remote) = &self.remote {
             let file = remote.rsplit('/').next().unwrap_or(remote);
             let host = remote.split(':').next().unwrap_or("");
-            return format!("⇄ {host} · {file}");
+            let dot = if self.is_modified() { "● " } else { "" };
+            return format!("{dot}⇄ {host} · {file}");
         }
         let name = self.path.file_name().map_or_else(
             || self.path.display().to_string(),
@@ -263,7 +269,19 @@ impl DocPane {
 
     /// The editor applies to what is on screen (Markdown: only its source).
     pub fn editable_view(&self) -> bool {
-        self.remote.is_none() && self.editor.is_some() && (!self.is_markdown() || self.source)
+        self.remote_lock.is_none() && self.editor.is_some() && (!self.is_markdown() || self.source)
+    }
+
+    /// A save is under way.
+    pub fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// The server of a server file.
+    fn remote_host(&self) -> Option<&str> {
+        self.remote
+            .as_deref()
+            .map(|r| r.split(':').next().unwrap_or(r))
     }
 
     /// A (re)loaded version of the document arrived.
@@ -848,6 +866,12 @@ impl DocPane {
             parts.push("highlighting…".into());
         }
         if let Some(ed) = self.editor.as_ref().filter(|_| self.editable_view()) {
+            if let Some(remote) = &self.remote {
+                parts.push(remote.clone());
+                if self.saving.is_some() {
+                    parts.push(format!("Saving to {}…", self.remote_host().unwrap_or("")));
+                }
+            }
             if self.editing {
                 let h = ed.cursor.head;
                 let col = text::display_col(ed.line(h.line), h.byte) + 1;
@@ -857,7 +881,10 @@ impl DocPane {
             parts.push(ed.eol_label().into());
             parts.push(ed.encoding.label().into());
         } else if let Some(remote) = &self.remote {
-            parts.push(format!("{remote} (read-only)"));
+            parts.push(match self.remote_lock {
+                Some(why) => format!("{remote} (read-only: {why})"),
+                None => format!("{remote} (read-only)"),
+            });
         } else if self.text().is_some() && doc.source.is_some() {
             parts.push("read-only".into());
         }
@@ -867,10 +894,15 @@ impl DocPane {
     /// A warning for the header (conflict or failed save), if any.
     pub fn alert(&self) -> Option<String> {
         if let Some(e) = &self.save_error {
-            return Some(format!("Not saved: {e}"));
+            return Some(match self.remote_host() {
+                Some(host) => format!("Not saved on {host}: {e}"),
+                None => format!("Not saved: {e}"),
+            });
         }
-        self.conflict
-            .then(|| "Changed on disk — F5 reloads it, Ctrl+S keeps yours".to_owned())
+        self.conflict.then(|| match self.remote_host() {
+            Some(host) => format!("Changed on {host} — F5 reloads it, Ctrl+S overwrites it"),
+            None => "Changed on disk — F5 reloads it, Ctrl+S keeps yours".to_owned(),
+        })
     }
 
     // ---- editing ----
@@ -1107,6 +1139,17 @@ impl DocPane {
             }
         }
         self.dirty = true;
+    }
+
+    /// A server file's save found it changed on the server since it was read:
+    /// nothing was written; the edits stay (Ctrl+S again overwrites).
+    pub fn on_conflict(&mut self, version: u64) {
+        if self.saving.take_if(|(v, _)| *v == version).is_some() {
+            self.conflict = true;
+            self.save_error = None;
+            self.close_when_saved = false;
+            self.dirty = true;
+        }
     }
 
     /// Throws the edits away and shows the file as on disk (F5 on a conflict).
@@ -1610,6 +1653,30 @@ mod tests {
             })),
             edit_version: None,
         })
+    }
+
+    #[test]
+    fn server_files_edit_only_when_unlocked() {
+        let mut p = editable("a\n");
+        p.remote = Some("web1:/etc/app.conf".into());
+        p.remote_lock = Some("no permission");
+        assert!(!p.editable_view());
+        p.remote_lock = None;
+        assert!(p.editable_view());
+        let (_, _, version) = p.save_request().expect("save request");
+        assert!(p.is_saving());
+        p.on_conflict(version);
+        assert!(p.conflict && !p.is_saving());
+        assert_eq!(
+            p.alert().as_deref(),
+            Some("Changed on web1 — F5 reloads it, Ctrl+S overwrites it")
+        );
+        let (_, _, version) = p.save_request().expect("save request");
+        p.on_saved(version, Err("permission denied".into()));
+        assert_eq!(
+            p.alert().as_deref(),
+            Some("Not saved on web1: permission denied")
+        );
     }
 
     fn editable(text: &str) -> DocPane {

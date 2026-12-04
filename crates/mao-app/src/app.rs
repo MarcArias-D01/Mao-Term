@@ -932,18 +932,22 @@ impl Win {
                 self.renderer.remove_image(pane.id);
             }
         }
-        if let Some(keys) = self.debug_type.take() {
-            self.debug_type_into_focused(&keys);
+        if let Some(id) = self
+            .ws
+            .docs
+            .values()
+            .find(|p| p.path == doc.path)
+            .map(|p| p.id)
+            && let Some(keys) = self.debug_type.take()
+        {
+            self.debug_type_into(id, &keys);
         }
         self.window.request_redraw();
     }
 
-    /// `MAO_DEBUG_TYPE`: types into the focused document as if with the keyboard.
-    fn debug_type_into_focused(&mut self, keys: &str) {
+    /// `MAO_DEBUG_TYPE`: types into the document that loaded as if with the keyboard.
+    fn debug_type_into(&mut self, id: PaneId, keys: &str) {
         use crate::docpane::EditCmd;
-        let Some(id) = self.ws.focused_id() else {
-            return;
-        };
         let parts: Vec<&str> = keys.split("{save}").collect();
         for (i, part) in parts.iter().enumerate() {
             if let Some(doc) = self.ws.docs.get_mut(&id) {
@@ -1167,6 +1171,26 @@ impl Win {
         let (Some(doc), Some(service)) = (self.ws.docs.get_mut(&id), self.docs.as_ref()) else {
             return;
         };
+        // A server file goes to the server first; its local copy is written
+        // once the server has it (`apply_remote_saves`).
+        if let Some((host, path)) = doc
+            .remote
+            .clone()
+            .as_deref()
+            .and_then(|r| r.split_once(':'))
+            .map(|(h, p)| (h.to_owned(), p.to_owned()))
+        {
+            if doc.remote_lock.is_some() || doc.is_saving() {
+                return;
+            }
+            // Ctrl+S after a conflict: the user keeps theirs.
+            let overwrite = doc.conflict;
+            if let Some((_, bytes, version)) = doc.save_request() {
+                self.remotes.save(&host, &path, bytes, version, overwrite);
+            }
+            self.window.request_redraw();
+            return;
+        }
         if let Some((path, bytes, version)) = doc.save_request() {
             service.save(&path, bytes, version);
         }
@@ -2517,13 +2541,22 @@ impl Win {
     /// Files a server sent: saved to a cache folder and shown read-only.
     fn open_remote_reads(&mut self, config: &Config, host: &str) {
         for (path, data) in self.remotes.take_reads(host) {
-            let bytes = match data {
-                Ok(b) => b,
+            let file = match data {
+                Ok(f) => f,
                 Err(e) => {
                     tracing::warn!("cannot read {host}:{path}: {e}");
                     continue;
                 }
             };
+            // Editable only if the login user may write it and it came whole.
+            let lock = if !file.writable {
+                Some("no permission")
+            } else if file.size > file.bytes.len() as u64 {
+                Some("too large")
+            } else {
+                None
+            };
+            let bytes = file.bytes;
             let cache = remote_cache_path(host, &path);
             let written = cache
                 .parent()
@@ -2534,16 +2567,44 @@ impl Win {
                 continue;
             }
             // Already shown (F5): the viewer reloads the new copy by itself.
-            if self.ws.docs.values().any(|d| d.path == cache) {
-                continue;
+            let shown = self.ws.docs.values().any(|d| d.path == cache);
+            if !shown {
+                self.open_document(config, &cache, false);
             }
-            self.open_document(config, &cache, false);
             for doc in self.ws.docs.values_mut() {
                 if doc.path == cache {
                     doc.remote = Some(format!("{host}:{path}"));
+                    doc.remote_lock = lock;
+                    doc.dirty = true;
                 }
             }
+            if shown {
+                continue;
+            }
             self.sidebar.files.focused = true;
+        }
+    }
+
+    /// Saves of server files that ended: the local copy takes what the server
+    /// now has (through the document service, which then marks the pane
+    /// saved), or the pane shows why not.
+    fn apply_remote_saves(&mut self, host: &str) {
+        for saved in self.remotes.take_saved(host) {
+            let cache = remote_cache_path(host, &saved.path);
+            let Some(doc) = self.ws.docs.values_mut().find(|d| d.path == cache) else {
+                continue;
+            };
+            match saved.result {
+                Ok(bytes) => match self.docs.as_ref() {
+                    Some(service) => service.save(&cache, bytes, saved.version),
+                    None => doc.on_saved(saved.version, Ok(())),
+                },
+                Err(crate::remote::SaveError::Conflict) => doc.on_conflict(saved.version),
+                Err(crate::remote::SaveError::Failed(why)) => {
+                    doc.on_saved(saved.version, Err(why));
+                }
+            }
+            self.window.request_redraw();
         }
     }
 
@@ -2582,6 +2643,7 @@ impl Win {
                     .ws
                     .docs
                     .get(&id)
+                    .filter(|d| !d.is_modified() && !d.is_saving())
                     .and_then(|d| d.remote.as_deref())
                     .and_then(|r| r.split_once(':'))
                     && hosts.iter().any(|h| h == host)
@@ -3867,8 +3929,15 @@ impl ApplicationHandler<UserEvent> for App {
                     pane.pending_submit = Some(line);
                 }
                 // Testing aid: open this file in a document pane at startup.
+                // (`ssh:<host>:<path>`: that server's file, as from the file tree.)
                 if let Ok(path) = std::env::var("MAO_DEBUG_OPEN") {
-                    win.open_document(&self.config, std::path::Path::new(&path), true);
+                    if let Some((host, file)) =
+                        path.strip_prefix("ssh:").and_then(|r| r.split_once(':'))
+                    {
+                        win.remotes.read(host, file, REMOTE_FILE_LIMIT);
+                    } else {
+                        win.open_document(&self.config, std::path::Path::new(&path), true);
+                    }
                 }
                 // Testing aid: run actions by palette name at startup, separated by `|`
                 // (e.g. `MAO_DEBUG_ACTIONS="Split Pane Right|New Tab"`); `ssh:<alias>`
@@ -3951,6 +4020,7 @@ impl ApplicationHandler<UserEvent> for App {
                     w.feed_remote_tree();
                     w.open_remote_reads(&self.config, &host);
                     w.apply_remote_growth(&host);
+                    w.apply_remote_saves(&host);
                     w.show_remote_notices(&host);
                     if w.sidebar.visible {
                         w.window.request_redraw();

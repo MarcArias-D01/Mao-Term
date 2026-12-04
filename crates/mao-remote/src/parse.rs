@@ -54,6 +54,89 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// A `cat` reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadFile {
+    /// The whole file's size (more than `bytes` when it was cut at the limit).
+    pub size: u64,
+    /// The login user may write it.
+    pub writable: bool,
+    pub bytes: Vec<u8>,
+}
+
+/// A `cat` reply: `<size> <w|->`, then base64. `None` if garbled.
+pub fn read(body: &str) -> Option<ReadFile> {
+    let (head, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let mut parts = head.split_whitespace();
+    let size = parts.next()?.parse().ok()?;
+    let writable = match parts.next()? {
+        "w" => true,
+        "-" => false,
+        _ => return None,
+    };
+    Some(ReadFile {
+        size,
+        writable,
+        bytes: base64(rest)?,
+    })
+}
+
+/// POSIX `cksum` (CRC-32/POSIX over the bytes, then their length), kept as
+/// it goes so a growing file needn't be read again. Displayed as the
+/// agent's `crc.size`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cksum {
+    crc: u32,
+    len: u64,
+}
+
+impl Cksum {
+    pub fn update(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.crc = crc_step(self.crc, b);
+        }
+        self.len += bytes.len() as u64;
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The value `cksum` prints.
+    pub fn value(&self) -> u32 {
+        let mut crc = self.crc;
+        let mut n = self.len;
+        while n != 0 {
+            crc = crc_step(crc, (n & 0xff) as u8);
+            n >>= 8;
+        }
+        !crc
+    }
+}
+
+impl std::fmt::Display for Cksum {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.value(), self.len)
+    }
+}
+
+/// One byte of the CRC-32/POSIX (polynomial 0x04C11DB7, MSB first).
+fn crc_step(crc: u32, byte: u8) -> u32 {
+    let mut crc = crc ^ (u32::from(byte) << 24);
+    for _ in 0..8 {
+        crc = if crc & 0x8000_0000 != 0 {
+            (crc << 1) ^ 0x04C1_1DB7
+        } else {
+            crc << 1
+        };
+    }
+    crc
+}
+
 /// A `tail` reply: the file's size and the bytes past the asked offset.
 /// `None` if the reply is garbled.
 pub fn tail(body: &str) -> Option<(u64, Vec<u8>)> {
@@ -379,6 +462,37 @@ pub fn with_processes(mut snap: Snapshot, procs: Vec<ProcInfo>) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cksum_matches_the_posix_tool() {
+        // Values from `printf ... | cksum`.
+        let sum = |parts: &[&[u8]]| {
+            let mut c = Cksum::default();
+            for p in parts {
+                c.update(p);
+            }
+            c.to_string()
+        };
+        assert_eq!(sum(&[]), "4294967295.0");
+        assert_eq!(sum(&[b"a"]), "1220704766.1");
+        assert_eq!(sum(&[b"hello\n"]), "3015617425.6");
+        // Fed in pieces (a growing file) = fed at once.
+        assert_eq!(sum(&[b"hel", b"lo", b"\n"]), "3015617425.6");
+    }
+
+    #[test]
+    fn read_replies() {
+        assert_eq!(
+            read("300 w\naGk=\n"),
+            Some(ReadFile {
+                size: 300,
+                writable: true,
+                bytes: b"hi".to_vec()
+            })
+        );
+        assert_eq!(read("2 -\n").map(|r| r.writable), Some(false));
+        assert_eq!(read("cannot read /x\n"), None);
+    }
 
     #[test]
     fn tail_replies() {
