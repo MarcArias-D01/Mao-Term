@@ -156,8 +156,8 @@ always labeled so you know which machine you are looking at.
 - [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [x] Windows client with key auth: works. (Windows 11, real servers, key without passphrase, no ssh-agent: panes, files, monitor and agents.)
 - [x] Password-only server on a Windows client: clear *Needs key-based login* message. (Live: the pane asks for the password; the side channel closes with `NeedsKeyLogin` and the panels say so.)
-- [ ] A file created on the server shows up in the file tree within ~3 s without collapsing the folder. (Implemented; not exercised live yet.)
-- [ ] A log on the server that keeps growing updates in its document pane within ~2 s and stays at the end; a rotated (truncated) log starts over; `F5` reads it again. (`tail` verb tested through the real script under `sh` — appended bytes, `max` cap, truncation; app wiring compiles and unit tests pass. Not exercised live yet.)
+- [x] A file created on the server shows up in the file tree within ~3 s without collapsing the folder. (Live: Windows client, real server.)
+- [x] A log on the server that keeps growing updates in its document pane within ~2 s and stays at the end; a rotated (truncated) log starts over; `F5` reads it again. (Live: Windows client, real server, a log appended every second. `tail` verb also tested through the real script under `sh` — appended bytes, `max` cap, truncation.)
 - [x] No remote pane → 0 extra threads, 0% idle CPU. Measured with a remote pane too (release, 10 s idle): explorer 2 ticks, agents 13, monitor showing the server 7 (local sampling stops meanwhile).
 
 ## Pending
