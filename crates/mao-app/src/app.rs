@@ -2375,10 +2375,11 @@ impl Win {
             self.remotes.forget_listing(&host, &dir.to_string_lossy());
         }
         for dir in files.tree.visible_dirs() {
-            if !files.tree.needs_listing(&dir) {
+            let path = dir.to_string_lossy().into_owned();
+            let updated = self.remotes.take_updated(&host, &path);
+            if !updated && !files.tree.needs_listing(&dir) {
                 continue;
             }
-            let path = dir.to_string_lossy().into_owned();
             match self.remotes.listing(&host, &path) {
                 Some(Ok(entries)) => {
                     let mut entries: Vec<mao_fs::Entry> = entries
@@ -2597,6 +2598,16 @@ impl Win {
                     .focused_pane()
                     .and_then(|p| p.remote.as_ref())
                     .map(|r| r.host.clone());
+                if needs.files.is_some() && needs.files == self.sidebar.files.machine {
+                    needs.dirs = self
+                        .sidebar
+                        .files
+                        .tree
+                        .visible_dirs()
+                        .iter()
+                        .map(|d| d.to_string_lossy().into_owned())
+                        .collect();
+                }
             }
             Panel::Ssh => {}
         }

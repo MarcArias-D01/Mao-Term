@@ -2,7 +2,7 @@
 //! only while a panel needs that server, closed 30 s after the last use.
 //! See `docs/specs/remote-sessions.md`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,9 @@ use mao_sysmon::{ProcInfo, Snapshot};
 
 /// How often metrics/processes are asked for while a panel shows them.
 const SAMPLE: Duration = Duration::from_secs(2);
+/// How often the folders the file tree shows are listed again (a server has
+/// no watcher: new files show up within this long).
+const RELIST: Duration = Duration::from_secs(3);
 /// How often a server file shown in a document pane is checked for growth.
 const FOLLOW: Duration = Duration::from_secs(2);
 /// A channel nobody needs is closed after this long.
@@ -43,6 +46,8 @@ pub struct Needs {
     pub ps: Vec<String>,
     /// Folder listings of this host (the file tree shows it).
     pub files: Option<String>,
+    /// The folders of `files`'s tree on screen (listed again every few seconds).
+    pub dirs: Vec<String>,
     /// Server files shown in document panes: (host, path), followed like `tail -f`.
     pub follow: Vec<(String, String)>,
 }
@@ -100,6 +105,9 @@ struct Conn {
     listings: HashMap<String, Listing>,
     /// Listings asked for and not answered yet.
     listing: Vec<String>,
+    /// Listings that changed since the tree last took them.
+    updated: HashSet<String>,
+    next_relist: Instant,
     /// Files read for the document viewer, waiting to be opened.
     reads: Vec<(String, Result<Vec<u8>, String>)>,
     /// Files read for the viewer, by path, followed while shown.
@@ -131,6 +139,8 @@ impl Conn {
             home: None,
             listings: HashMap::new(),
             listing: Vec::new(),
+            updated: HashSet::new(),
+            next_relist: now + RELIST,
             reads: Vec::new(),
             follows: HashMap::new(),
             grown: Vec::new(),
@@ -260,6 +270,21 @@ impl Remotes {
                 continue;
             }
             conn.flush();
+            if needs.files.as_deref() == Some(host.as_str()) {
+                if now >= conn.next_relist {
+                    // Folders already shown, listed again in place (no flicker).
+                    for dir in &needs.dirs {
+                        if conn.listings.contains_key(dir)
+                            && !conn.listing.contains(dir)
+                            && conn.send(Request::List(dir.clone()))
+                        {
+                            conn.listing.push(dir.clone());
+                        }
+                    }
+                    conn.next_relist = now + RELIST;
+                }
+                soon(conn.next_relist);
+            }
             for (_, path) in needs.follow.iter().filter(|(h, _)| h == host) {
                 let Some(f) = conn.follows.get(path) else {
                     continue;
@@ -360,6 +385,11 @@ impl Remotes {
                     } else {
                         Err(body.lines().next().unwrap_or("cannot list").to_owned())
                     };
+                    // Unchanged (a periodic relist): nothing to redraw.
+                    if conn.listings.get(&path) == Some(&listing) {
+                        return false;
+                    }
+                    conn.updated.insert(path.clone());
                     conn.listings.insert(path, listing);
                 }
                 Request::Read { path, max } => {
@@ -509,6 +539,14 @@ impl Remotes {
             .get_mut(host)
             .map(|c| std::mem::take(&mut c.reads))
             .unwrap_or_default()
+    }
+
+    /// Whether `path`'s listing changed since the last call (the tree takes
+    /// the new one).
+    pub fn take_updated(&mut self, host: &str, path: &str) -> bool {
+        self.conns
+            .get_mut(host)
+            .is_some_and(|c| c.updated.remove(path))
     }
 
     /// What followed files gained since the last call.

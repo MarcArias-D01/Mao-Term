@@ -119,7 +119,9 @@ always labeled so you know which machine you are looking at.
   tagged with a `Machine` (local | host).
 - **`mao-fs`**: the same `Tree` (pure state) holds a server's folders: `Files` keeps one tree per
   machine and swaps them with the focused pane; listings come from the channel
-  (`Tree::needs_listing`), no watcher (a folder is listed again when re-opened). Server files open
+  (`Tree::needs_listing`), no watcher: a folder is listed again when re-opened, and while the
+  Files panel shows a server its folders on screen are listed again every 3 s in place (the old
+  listing stays until the new one arrives; an unchanged one causes no redraw). Server files open
   from a copy in `<temp>/mao-term-remote/<host>/…`, read-only (`DocPane::remote`).
 - **Following** (`Remotes`, `Needs::follow`): the agent's `tail <offset> <max> <path>` replies with
   the file's size and only the bytes past `offset` (base64), capped so the copy stays ≤ 8 MB. New
@@ -138,6 +140,7 @@ always labeled so you know which machine you are looking at.
 - Remote pane, panels closed: no channel.
 - Monitor open on a server: one request per 2 s, < 4 KB per response; server-side cost of reading
   `/proc` + `ps` ≈ that of `top`.
+- Files panel on a server: one `ls` per folder on screen every 3 s (root + expanded ones).
 - Server file shown: one `tail` request per 2 s per file; the reply is a size line plus only the
   new bytes. Nothing while it isn't in the active tab or its server's panes are closed.
 - UI thread never waits on the network: everything arrives as events; stale responses dropped.
@@ -153,6 +156,7 @@ always labeled so you know which machine you are looking at.
 - [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [x] Windows client with key auth: works. (Windows 11, real servers, key without passphrase, no ssh-agent: panes, files, monitor and agents.)
 - [x] Password-only server on a Windows client: clear *Needs key-based login* message. (Live: the pane asks for the password; the side channel closes with `NeedsKeyLogin` and the panels say so.)
+- [ ] A file created on the server shows up in the file tree within ~3 s without collapsing the folder. (Implemented; not exercised live yet.)
 - [ ] A log on the server that keeps growing updates in its document pane within ~2 s and stays at the end; a rotated (truncated) log starts over; `F5` reads it again. (`tail` verb tested through the real script under `sh` — appended bytes, `max` cap, truncation; app wiring compiles and unit tests pass. Not exercised live yet.)
 - [x] No remote pane → 0 extra threads, 0% idle CPU. Measured with a remote pane too (release, 10 s idle): explorer 2 ticks, agents 13, monitor showing the server 7 (local sampling stops meanwhile).
 
