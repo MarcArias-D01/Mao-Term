@@ -29,6 +29,7 @@
 | [ssh-manager](specs/ssh-manager.md) | Pre-M7 | Done |
 | [document-editing](specs/document-editing.md) | M5 (follow-up) | Done (v1) |
 | [remote-sessions](specs/remote-sessions.md) | Post-M7 | Done (v1) |
+| [remote-editing](specs/remote-editing.md) | Post-M7 | Draft |
 | [prompt-resize](specs/prompt-resize.md) | Post-M7 | In progress |
 
 ## Decisions
@@ -46,5 +47,6 @@
 | [0009](decisions/0009-remote-data-channel.md) | Remote panel data over a second system `ssh` running a POSIX script | Accepted |
 | [0010](decisions/0010-windows-path.md) | The Windows installer puts Mao-Term on the user's PATH and Explorer's menu (custom NSIS template) | Accepted |
 | [0011](decisions/0011-typing-while-a-command-runs.md) | Typing while a command runs goes to the input box and is queued (Unix, bottom mode) | Accepted |
+| [0012](decisions/0012-saving-server-files.md) | Saving server files through the panel data channel | Proposed |
 
 Spec statuses: `Draft` → `Approved` → `In progress` → `Done`.
