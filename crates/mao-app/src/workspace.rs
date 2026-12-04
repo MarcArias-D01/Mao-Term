@@ -131,6 +131,17 @@ impl Workspace {
         }
     }
 
+    /// Moves tab `from` to position `to` (dragging tabs); the active tab stays
+    /// the same tab.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = moved_index(self.active, from, to);
+    }
+
     pub fn focus(&mut self, pane: PaneId) {
         if let Some(tab) = self.active_tab_mut()
             && tab.tree.contains(pane)
@@ -176,5 +187,101 @@ impl Workspace {
         };
         self.set_active(active.min(self.tabs.len() - 1));
         Closed::Tab
+    }
+}
+
+/// Where tab `i` is after the tab at `from` moved to `to`.
+fn moved_index(i: usize, from: usize, to: usize) -> usize {
+    if i == from {
+        to
+    } else if from < i && i <= to {
+        i - 1
+    } else if to <= i && i < from {
+        i + 1
+    } else {
+        i
+    }
+}
+
+/// Where a tab dragged with the pointer at `x` belongs: one step left or right
+/// of `from`, or `from`. A step is taken only past the neighbor's middle and
+/// when the pointer would still be over the dragged tab after the swap, so
+/// tabs of different widths never swap back and forth.
+pub fn drag_step(tabs: &[Rect], from: usize, x: f32) -> usize {
+    let Some(cur) = tabs.get(from) else {
+        return from;
+    };
+    if let Some(next) = tabs.get(from + 1)
+        && x > next.x + next.w / 2.0
+        && x >= cur.x + next.w
+    {
+        return from + 1;
+    }
+    if from > 0
+        && let Some(prev) = tabs.get(from - 1)
+        && x < prev.x + prev.w / 2.0
+        && x < prev.x + cur.w
+    {
+        return from - 1;
+    }
+    from
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_tab_follows_a_move() {
+        // [a b c d], active = c (2)
+        assert_eq!(moved_index(2, 2, 0), 0); // c moved first
+        assert_eq!(moved_index(2, 0, 3), 1); // a moved last: c shifts left
+        assert_eq!(moved_index(2, 3, 0), 3); // d moved first: c shifts right
+        assert_eq!(moved_index(2, 0, 1), 2); // a and b swap: c stays
+    }
+
+    fn tabs(widths: &[f32]) -> Vec<Rect> {
+        let mut x = 0.0;
+        widths
+            .iter()
+            .map(|&w| {
+                let r = Rect::new(x, 0.0, w, 30.0);
+                x += w;
+                r
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drag_steps_past_the_neighbors_middle() {
+        let t = tabs(&[100.0, 100.0, 100.0]);
+        assert_eq!(drag_step(&t, 1, 150.0), 1);
+        assert_eq!(drag_step(&t, 1, 249.0), 1);
+        assert_eq!(drag_step(&t, 1, 251.0), 2);
+        assert_eq!(drag_step(&t, 1, 49.0), 0);
+        assert_eq!(drag_step(&t, 0, -20.0), 0);
+        assert_eq!(drag_step(&t, 2, 400.0), 2);
+    }
+
+    #[test]
+    fn different_widths_never_swap_back_and_forth() {
+        // A wide tab (200) dragged right over a narrow one (50) and back.
+        for x in [0.0f32, 60.0, 120.0, 180.0, 226.0, 240.0, 249.0] {
+            let t = tabs(&[200.0, 50.0]);
+            let to = drag_step(&t, 0, x);
+            if to == 1 {
+                // After the swap: [50, 200], the dragged tab is at 1.
+                let t = tabs(&[50.0, 200.0]);
+                assert_eq!(drag_step(&t, 1, x), 1, "x = {x}");
+            }
+        }
+        for x in [0.0f32, 10.0, 20.0, 40.0, 49.0] {
+            let t = tabs(&[50.0, 200.0]);
+            let to = drag_step(&t, 1, x);
+            if to == 0 {
+                let t = tabs(&[200.0, 50.0]);
+                assert_eq!(drag_step(&t, 0, x), 0, "x = {x}");
+            }
+        }
     }
 }

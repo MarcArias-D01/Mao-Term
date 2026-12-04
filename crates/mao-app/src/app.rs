@@ -75,6 +75,15 @@ struct TreeDrag {
     active: bool,
 }
 
+/// A tab being dragged to a new place in the tab bar.
+struct TabDrag {
+    /// Where the dragged tab is now.
+    index: usize,
+    start: PhysicalPosition<f64>,
+    /// Moved far enough to count as a drag (a click only activates).
+    active: bool,
+}
+
 /// Whether the app should keep running after handling something.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -123,6 +132,7 @@ struct Win {
     /// Dragging the sidebar's edge.
     sidebar_resize: bool,
     tree_drag: Option<TreeDrag>,
+    tab_drag: Option<TabDrag>,
     /// Loads documents; created when the first one is opened.
     docs: Option<mao_docs::DocService>,
     doc_theme: mao_docs::Theme,
@@ -331,6 +341,7 @@ impl App {
             context: None,
             sidebar_resize: false,
             tree_drag: None,
+            tab_drag: None,
             docs: None,
             doc_theme: doc_theme(&self.config.palette),
             doc_colors: doc_colors(&self.config.palette),
@@ -2720,6 +2731,22 @@ impl Win {
             }
             return;
         }
+        if let Some(drag) = self.tab_drag.as_mut() {
+            if !drag.active {
+                let moved = (pos.x - drag.start.x).hypot(pos.y - drag.start.y);
+                drag.active = moved > f64::from(6.0 * self.scale);
+            }
+            if drag.active {
+                let to = crate::workspace::drag_step(&self.layout.tabs, drag.index, pos.x as f32);
+                if to != drag.index {
+                    self.ws.move_tab(drag.index, to);
+                    drag.index = to;
+                    // Tabs are equal width: same rects, new order.
+                    self.window.request_redraw();
+                }
+            }
+            return;
+        }
         if let Some(drag) = self.tree_drag.as_mut() {
             let moved = (pos.x - drag.start.x).hypot(pos.y - drag.start.y);
             if moved > f64::from(6.0 * self.scale) {
@@ -2784,6 +2811,7 @@ impl Win {
         if state == ElementState::Released {
             self.slider_drag = None;
             self.drag = None;
+            self.tab_drag = None;
             self.sidebar_resize = false;
             if let Some(drag) = self.tree_drag.take() {
                 if drag.active {
@@ -3014,7 +3042,14 @@ impl Win {
                     tracing::debug!("window drag failed: {e}");
                 }
             }
-            (Hit::Tab(i), MouseButton::Left) => self.activate_tab(i),
+            (Hit::Tab(i), MouseButton::Left) => {
+                self.activate_tab(i);
+                self.tab_drag = Some(TabDrag {
+                    index: i,
+                    start: self.cursor,
+                    active: false,
+                });
+            }
             (Hit::Tab(i) | Hit::CloseTab(i), MouseButton::Middle)
             | (Hit::CloseTab(i), MouseButton::Left) => return self.close_tab(config, i),
             (Hit::NewTab, MouseButton::Left) => return self.run(config, Action::NewTab),

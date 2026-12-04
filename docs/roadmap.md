@@ -63,7 +63,8 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Splits right/down (`Ctrl+Shift+D/E`), drag dividers to resize (PTYs follow), focus with `Alt+Arrows` or click, maximize pane (`Ctrl+Shift+Enter`).
 - ✅ Command palette (`Ctrl+Shift+P`) with fuzzy search over every action, keyboard and mouse.
 - ✅ Basic status bar: focused pane title, tab/pane position, grid size.
-- ⬜ Rename tabs, reorder tabs by dragging.
+- ✅ Reorder tabs by dragging.
+- ⬜ Rename tabs.
 - ✅ New tab/pane inherits the cwd (via shell integration, M3).
 - ⬜ Restore tabs/splits on restart (optional).
 

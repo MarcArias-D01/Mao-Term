@@ -12,6 +12,7 @@ Open several terminals (and documents) effortlessly, organize them in tabs and p
 ## Scope
 
 - **Tabs**: create, close, reorder (drag), rename, duplicate (same cwd), activity/bell indicator.
+  Reordering: press a tab and move ≥ 6 px; it swaps with a neighbor once the pointer passes that neighbor's middle (`workspace::drag_step`), redrawing only (tabs are equal width).
 - **Splits**: binary tree per tab; split right/down, resize by dragging, close, temporarily maximize a pane.
 - **Panes**: `Terminal` or `Document`. A new pane inherits the cwd of the focused pane.
 - **Panel buttons** in the tab bar: small rounded Files, Agents, Monitor, Settings buttons at the right end, before the window buttons (with badges: number of agents, system alerts). By default the sidebar runs the full height on the left (top of the window to the status bar, its title level with the tabs; its top strip drags the window); the tab bar starts at its right edge. With `[sidebar] position = "right"` (also in Settings) it sits on the right under a full-width tab bar. Panel and window buttons are right-aligned, so they never move.
@@ -64,6 +65,7 @@ struct Workspace { tabs: Vec<Tab>, active: usize, sidebar: SidebarState }
 - [ ] Resizing a split resizes the PTYs on both sides.
 - [ ] Closing the last pane of a tab closes the tab; the last tab closes the window (configurable).
 - [ ] A new pane inherits cwd when shell integration is active.
+- [ ] Dragging a tab left/right reorders the tabs live (after 6 px; a plain click only activates); the active tab stays the same tab; tabs never swap back and forth under the pointer (unit tests on the step rule; not dragged live yet).
 
 ## Open questions
 
