@@ -84,6 +84,11 @@ mao_commit() {
     return $st
 }
 
+# The loop is a function called on the script's last line, so the shell has
+# read the whole script before it says "ready". The requests share stdin with
+# the script: dash reads a piped script in 8 KB blocks, and a request sent
+# while it still read the script would be taken as script, not by `read`.
+mao_main() {
 echo "@@mao-$MAO_NONCE-ready"
 while IFS= read -r line; do
     id=${line%% *}
@@ -248,3 +253,5 @@ while IFS= read -r line; do
     esac
     echo "@@mao-$MAO_NONCE-end $id $?"
 done
+}
+mao_main

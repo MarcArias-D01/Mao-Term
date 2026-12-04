@@ -560,6 +560,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The script says "ready" only once the shell has read all of it: dash
+    /// reads a piped script in 8 KB blocks, and a request sent while it was
+    /// still reading the script was run as a command instead of answered.
+    /// Here the script arrives in two parts, as over a slow link.
+    #[cfg(unix)]
+    #[test]
+    fn ready_only_after_the_whole_script_arrived() {
+        let mut child = Command::new("sh")
+            .arg("-s")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("sh runs");
+        let mut stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        let script = format!("MAO_NONCE=x\n{AGENT}");
+        let (first, rest) = script.as_bytes().split_at(4096);
+        stdin.write_all(first).unwrap();
+        stdin.flush().unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "ready before the whole script arrived"
+        );
+        stdin.write_all(rest).unwrap();
+        stdin.flush().unwrap();
+        let line = rx.recv_timeout(Duration::from_secs(10)).expect("ready");
+        assert_eq!(line, "@@mao-x-ready");
+        stdin.write_all(b"1 shell\n").unwrap();
+        stdin.flush().unwrap();
+        loop {
+            let line = rx.recv_timeout(Duration::from_secs(10)).expect("an answer");
+            if line.starts_with("@@mao-x-end 1 ") {
+                assert_eq!(line, "@@mao-x-end 1 0");
+                break;
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn system_metrics_and_processes_parse() {
