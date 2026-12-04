@@ -23,6 +23,10 @@ pub enum Request {
     List(String),
     /// At most `max` bytes of a file.
     Read { path: String, max: u64 },
+    /// What a file gained past byte `offset` (at most `max` bytes): the reply
+    /// is the file's size on one line, then the new bytes in base64 (none if
+    /// the file isn't longer than `offset`). See [`parse::tail`].
+    Tail { path: String, offset: u64, max: u64 },
     /// CPU, memory, swap, uptime, network, disks, OS, host name (Linux `/proc`).
     Sys,
     /// Processes, with the working folders the user may see.
@@ -46,6 +50,7 @@ impl Request {
             Self::Home => format!("{id} home"),
             Self::List(path) => format!("{id} ls {path}"),
             Self::Read { path, max } => format!("{id} cat {max} {path}"),
+            Self::Tail { path, offset, max } => format!("{id} tail {offset} {max} {path}"),
             Self::Sys => format!("{id} sys"),
             Self::Ps => format!("{id} ps"),
             Self::Shell => format!("{id} shell"),
@@ -381,6 +386,25 @@ mod tests {
             parse::base64(&body).as_deref(),
             Some(&b"\x00\xffhello\n@@mao-end 9 0\n"[..])
         );
+
+        // Following a log: only what was appended past the offset.
+        let tail = |ch: &mut Channel, offset: u64, max: u64| {
+            ch.request(Request::Tail {
+                path: file.display().to_string(),
+                offset,
+                max,
+            })
+            .unwrap();
+            let (_, ok, body) = reply(&rx);
+            assert!(ok, "{body}");
+            parse::tail(&body).expect("tail reply")
+        };
+        assert_eq!(tail(&mut ch, 21, 1000), (21, Vec::new()));
+        std::fs::write(&file, b"\x00\xffhello\n@@mao-end 9 0\nmore\n").unwrap();
+        assert_eq!(tail(&mut ch, 21, 1000), (26, b"more\n".to_vec()));
+        assert_eq!(tail(&mut ch, 21, 2), (26, b"mo".to_vec()));
+        // Truncated (rotated): the size says so, nothing is sent.
+        assert_eq!(tail(&mut ch, 100, 1000), (26, Vec::new()));
 
         ch.request(Request::List("/definitely/missing".into()))
             .unwrap();

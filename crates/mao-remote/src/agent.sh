@@ -41,6 +41,28 @@ while IFS= read -r line; do
             path=${path# }
             head -c "$max" -- "$path" | base64
             ;;
+        tail)
+            # tail <offset> <max bytes> <path>: the size, then what follows
+            # byte <offset> (at most <max>), base64. The viewer follows logs.
+            off=${arg%% *}
+            rest=${arg#"$off"}
+            rest=${rest# }
+            max=${rest%% *}
+            path=${rest#"$max"}
+            path=${path# }
+            if [ -f "$path" ] && [ -r "$path" ]; then
+                size=$(wc -c < "$path")
+                size=$((size + 0))
+                echo "$size"
+                if [ "$size" -gt "$off" ] && [ "$max" -gt 0 ]; then
+                    tail -c +$((off + 1)) -- "$path" | head -c "$max" | base64
+                fi
+                true
+            else
+                echo "cannot read $path"
+                false
+            fi
+            ;;
         sys)
             echo "##stat"; cat /proc/stat 2>/dev/null
             echo "##meminfo"; cat /proc/meminfo 2>/dev/null

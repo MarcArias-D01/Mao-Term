@@ -12,6 +12,8 @@ use mao_sysmon::{ProcInfo, Snapshot};
 
 /// How often metrics/processes are asked for while a panel shows them.
 const SAMPLE: Duration = Duration::from_secs(2);
+/// How often a server file shown in a document pane is checked for growth.
+const FOLLOW: Duration = Duration::from_secs(2);
 /// A channel nobody needs is closed after this long.
 const IDLE: Duration = Duration::from_secs(30);
 /// With a shared login, the channel waits this long before its first try, so
@@ -41,6 +43,8 @@ pub struct Needs {
     pub ps: Vec<String>,
     /// Folder listings of this host (the file tree shows it).
     pub files: Option<String>,
+    /// Server files shown in document panes: (host, path), followed like `tail -f`.
+    pub follow: Vec<(String, String)>,
 }
 
 impl Needs {
@@ -48,7 +52,30 @@ impl Needs {
         self.sys.as_deref() == Some(host)
             || self.files.as_deref() == Some(host)
             || self.ps.iter().any(|h| h == host)
+            || self.follow.iter().any(|(h, _)| h == host)
     }
+}
+
+/// A server file the viewer shows, checked for what was appended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Follow {
+    /// Bytes of the file the viewer has: the next check starts here.
+    offset: u64,
+    /// Never more than this in the copy (the viewer's limit for server files).
+    limit: u64,
+    /// The file shrank (rotated, rewritten): the next answer replaces the copy.
+    restart: bool,
+    in_flight: bool,
+    next: Instant,
+}
+
+/// New contents of a followed server file, for its local copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grown {
+    pub path: String,
+    /// `true`: `bytes` is the whole file (it shrank); else it is appended.
+    pub replace: bool,
+    pub bytes: Vec<u8>,
 }
 
 /// A folder listing, or why it failed.
@@ -75,6 +102,10 @@ struct Conn {
     listing: Vec<String>,
     /// Files read for the document viewer, waiting to be opened.
     reads: Vec<(String, Result<Vec<u8>, String>)>,
+    /// Files read for the viewer, by path, followed while shown.
+    follows: HashMap<String, Follow>,
+    /// What followed files gained, waiting to be written to their copies.
+    grown: Vec<Grown>,
     /// The server's login shell (`bash`, `zsh`…), once known.
     shell: Option<String>,
     /// Requests waiting for the channel to be ready (it opens for them).
@@ -101,6 +132,8 @@ impl Conn {
             listings: HashMap::new(),
             listing: Vec::new(),
             reads: Vec::new(),
+            follows: HashMap::new(),
+            grown: Vec::new(),
             shell: None,
             queue: Vec::new(),
             notices: Vec::new(),
@@ -166,6 +199,7 @@ impl Remotes {
             .iter()
             .chain(&needs.ps)
             .chain(&needs.files)
+            .chain(needs.follow.iter().map(|(h, _)| h))
             .chain(&queued)
         {
             let conn = self
@@ -226,6 +260,31 @@ impl Remotes {
                 continue;
             }
             conn.flush();
+            for (_, path) in needs.follow.iter().filter(|(h, _)| h == host) {
+                let Some(f) = conn.follows.get(path) else {
+                    continue;
+                };
+                if f.in_flight {
+                    continue;
+                }
+                if now < f.next {
+                    soon(f.next);
+                    continue;
+                }
+                let req = Request::Tail {
+                    path: path.clone(),
+                    offset: f.offset,
+                    max: f.limit.saturating_sub(f.offset),
+                };
+                let sent = conn.send(req);
+                if let Some(f) = conn.follows.get_mut(path) {
+                    f.in_flight = sent;
+                    f.next = now + FOLLOW;
+                    if !sent {
+                        soon(f.next);
+                    }
+                }
+            }
             let sys = needs.sys.as_deref() == Some(host.as_str());
             let ps = needs.ps.iter().any(|h| h == host);
             if !sys && !ps {
@@ -303,13 +362,55 @@ impl Remotes {
                     };
                     conn.listings.insert(path, listing);
                 }
-                Request::Read { path, .. } => {
+                Request::Read { path, max } => {
                     let data = if ok {
                         parse::base64(&body).ok_or_else(|| "garbled reply".to_owned())
                     } else {
                         Err("cannot read it".to_owned())
                     };
+                    if let Ok(bytes) = &data {
+                        conn.follows.insert(
+                            path.clone(),
+                            Follow {
+                                offset: bytes.len() as u64,
+                                limit: max,
+                                restart: false,
+                                in_flight: false,
+                                next: now + FOLLOW,
+                            },
+                        );
+                    }
                     conn.reads.push((path, data));
+                }
+                Request::Tail { path, offset, .. } => {
+                    let Some(f) = conn.follows.get_mut(&path) else {
+                        return false;
+                    };
+                    f.in_flight = false;
+                    f.next = now + FOLLOW;
+                    // Asked before a reload (F5) moved the offset: stale.
+                    if offset != f.offset {
+                        return false;
+                    }
+                    let Some((size, bytes)) = ok.then(|| parse::tail(&body)).flatten() else {
+                        // Gone for now (rotation in progress): try again later.
+                        return false;
+                    };
+                    if size < offset {
+                        f.offset = 0;
+                        f.restart = true;
+                        f.next = now;
+                        return false;
+                    }
+                    if bytes.is_empty() && !f.restart {
+                        return false;
+                    }
+                    f.offset += bytes.len() as u64;
+                    conn.grown.push(Grown {
+                        path,
+                        replace: std::mem::take(&mut f.restart),
+                        bytes,
+                    });
                 }
             },
             Event::Closed(reason) => {
@@ -318,6 +419,9 @@ impl Remotes {
                 conn.sys_in_flight = false;
                 conn.ps_in_flight = false;
                 conn.listing.clear();
+                for f in conn.follows.values_mut() {
+                    f.in_flight = false;
+                }
                 conn.state = match reason {
                     Closed::NeedsKeyLogin => State::NeedsKeyLogin,
                     Closed::Failed(msg) => State::Failed(msg),
@@ -404,6 +508,14 @@ impl Remotes {
         self.conns
             .get_mut(host)
             .map(|c| std::mem::take(&mut c.reads))
+            .unwrap_or_default()
+    }
+
+    /// What followed files gained since the last call.
+    pub fn take_grown(&mut self, host: &str) -> Vec<Grown> {
+        self.conns
+            .get_mut(host)
+            .map(|c| std::mem::take(&mut c.grown))
             .unwrap_or_default()
     }
 

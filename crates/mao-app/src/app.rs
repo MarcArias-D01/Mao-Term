@@ -1629,7 +1629,10 @@ impl Win {
                     self.window.request_redraw();
                     return;
                 }
-                if let Some(service) = self.docs.as_ref() {
+                // A server file: read it again from the server.
+                if let Some((host, path)) = doc.remote.as_deref().and_then(|r| r.split_once(':')) {
+                    self.remotes.read(host, path, REMOTE_FILE_LIMIT);
+                } else if let Some(service) = self.docs.as_ref() {
                     service.reload(&doc.path);
                 }
             }
@@ -2518,6 +2521,10 @@ impl Win {
                 tracing::warn!("cannot cache {host}:{path}: {e}");
                 continue;
             }
+            // Already shown (F5): the viewer reloads the new copy by itself.
+            if self.ws.docs.values().any(|d| d.path == cache) {
+                continue;
+            }
             self.open_document(config, &cache, false);
             for doc in self.ws.docs.values_mut() {
                 if doc.path == cache {
@@ -2528,13 +2535,52 @@ impl Win {
         }
     }
 
+    /// What followed server files gained: written to their copies, which the
+    /// viewer watches (and stays at the end of, like `tail -f`).
+    fn apply_remote_growth(&mut self, host: &str) {
+        use std::io::Write;
+        for grown in self.remotes.take_grown(host) {
+            let cache = remote_cache_path(host, &grown.path);
+            if !self.ws.docs.values().any(|d| d.path == cache) {
+                continue;
+            }
+            let written = if grown.replace {
+                std::fs::write(&cache, &grown.bytes)
+            } else {
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&cache)
+                    .and_then(|mut f| f.write_all(&grown.bytes))
+            };
+            if let Err(e) = written {
+                tracing::warn!("cannot update {host}:{}: {e}", grown.path);
+            }
+        }
+    }
+
     /// What the panels on screen need from the servers.
     fn remote_needs(&self) -> crate::remote::Needs {
         let mut needs = crate::remote::Needs::default();
+        let hosts = self.connected_hosts();
+        // Server files on screen are followed (logs grow), sidebar or not,
+        // while a pane is still connected to their server.
+        if let Some(tab) = self.ws.active_tab() {
+            for id in tab.tree.panes() {
+                if let Some((host, path)) = self
+                    .ws
+                    .docs
+                    .get(&id)
+                    .and_then(|d| d.remote.as_deref())
+                    .and_then(|r| r.split_once(':'))
+                    && hosts.iter().any(|h| h == host)
+                {
+                    needs.follow.push((host.to_owned(), path.to_owned()));
+                }
+            }
+        }
         if !self.sidebar.visible {
             return needs;
         }
-        let hosts = self.connected_hosts();
         match self.sidebar.panel {
             Panel::Monitor => {
                 if let Some(host) = self.sidebar.monitor.machine.clone()
@@ -3858,6 +3904,7 @@ impl ApplicationHandler<UserEvent> for App {
                     w.refresh_agents();
                     w.feed_remote_tree();
                     w.open_remote_reads(&self.config, &host);
+                    w.apply_remote_growth(&host);
                     w.show_remote_notices(&host);
                     if w.sidebar.visible {
                         w.window.request_redraw();

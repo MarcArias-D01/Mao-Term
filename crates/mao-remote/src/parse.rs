@@ -54,6 +54,13 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// A `tail` reply: the file's size and the bytes past the asked offset.
+/// `None` if the reply is garbled.
+pub fn tail(body: &str) -> Option<(u64, Vec<u8>)> {
+    let (size, rest) = body.split_once('\n').unwrap_or((body, ""));
+    Some((size.trim().parse().ok()?, base64(rest)?))
+}
+
 /// Decodes base64 (line breaks allowed). `None` if it isn't base64.
 pub fn base64(text: &str) -> Option<Vec<u8>> {
     let value = |c: u8| -> Option<u32> {
@@ -372,6 +379,14 @@ pub fn with_processes(mut snap: Snapshot, procs: Vec<ProcInfo>) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tail_replies() {
+        assert_eq!(tail("12\naGk=\n"), Some((12, b"hi".to_vec())));
+        assert_eq!(tail("5\n"), Some((5, Vec::new())));
+        assert_eq!(tail("5"), Some((5, Vec::new())));
+        assert_eq!(tail("cannot read /x\n"), None);
+    }
 
     #[test]
     fn decodes_base64() {
