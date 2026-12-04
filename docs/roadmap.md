@@ -63,7 +63,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Splits right/down (`Ctrl+Shift+D/E`), drag dividers to resize (PTYs follow), focus with `Alt+Arrows` or click, maximize pane (`Ctrl+Shift+Enter`).
 - ✅ Command palette (`Ctrl+Shift+P`) with fuzzy search over every action, keyboard and mouse.
 - ✅ Basic status bar: focused pane title, tab/pane position, grid size.
-- ✅ Reorder tabs by dragging.
+- ✅ Reorder tabs by dragging (confirmed live on Linux).
 - ⬜ Rename tabs.
 - ✅ New tab/pane inherits the cwd (via shell integration, M3).
 - ⬜ Restore tabs/splits on restart (optional).
@@ -133,7 +133,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Sidebar runs the full window height; the tab bar starts at its right edge.
 - ✅ Sidebar on the right as an option (`[sidebar] position`, Settings); fixed resizing by drag (it jumped back since the full-height layout).
 - ✅ SSH manager ([ssh-manager](specs/ssh-manager.md)): hosts from `~/.ssh/config` + known_hosts, completion for ssh/scp/sftp/rsync, SSH panel (`Ctrl+Shift+4`), *Connect to SSH Host…*. Verified on Windows and Linux.
-- ✅ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh` (shared login on Linux), one-click shell integration on the server; server files shown in a document pane follow appends (logs) and can be edited and saved back ([remote-editing](specs/remote-editing.md): safe replace, conflict check). Verified on a Windows client (key auth and the password-only message).
+- ✅ Remote sessions ([remote-sessions](specs/remote-sessions.md)): server files, monitor and agents over a second `ssh` (shared login on Linux), one-click shell integration on the server; server files shown in a document pane follow appends (logs) and can be edited and saved back ([remote-editing](specs/remote-editing.md): safe replace, conflict check). Verified on a Windows client (key auth and the password-only message); editing server files also confirmed live from a Linux client.
 - ✅ Clean prompt redraw on resize ([prompt-resize](specs/prompt-resize.md)): one PTY resize per drag; zsh prompts (p10k) erased before reflow so no broken copies stay on screen or in the scrollback. Verified on Windows over SSH and on Linux (PTY tests local and over SSH, plus dragging in the window).
 - ✅ Wayland clipboard (data-control) and pasting several lines into the input box.
 - 🟨 Typing while a command runs goes to the bottom box and is queued ([ADR 0011](decisions/0011-typing-while-a-command-runs.md), Unix). Queue and `sudo` password confirmed live; Python REPL pending.

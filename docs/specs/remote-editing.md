@@ -98,7 +98,7 @@ tree (or `mao open` on the server), click, type, `Ctrl+S`. The same editor as lo
 
 ## Acceptance criteria
 
-- [x] Open a config on a server, edit, `Ctrl+S`: the server file has exactly the typed changes, same mode, CRLF kept. (Live: Windows client → `sshd` in WSL, `MAO_DEBUG_OPEN=ssh:…` + `MAO_DEBUG_TYPE`; `od -c` shows only the typed line added with CRLF, mode 640 kept, no temporary file left. UTF-16 goes through the same `Buffer::to_bytes` as local saves.)
+- [x] Open a config on a server, edit, `Ctrl+S`: the server file has exactly the typed changes, same mode, CRLF kept. (Live: Windows client → `sshd` in WSL, `MAO_DEBUG_OPEN=ssh:…` + `MAO_DEBUG_TYPE`; `od -c` shows only the typed line added with CRLF, mode 640 kept, no temporary file left. UTF-16 goes through the same `Buffer::to_bytes` as local saves. Also edited and saved by hand from a Linux client, Hyprland/Wayland.)
 - [x] A file changed on the server after opening is not overwritten by `Ctrl+S`: the conflict warning shows; `F5` takes theirs, a second `Ctrl+S` keeps yours. (Agent: conflict and overwrite over real `ssh` (`saves_over_ssh`) and under `sh`; pane: `server_files_edit_only_when_unlocked`. Not clicked live.)
 - [x] A file the user can't write opens as *read-only: no permission*; nothing is sent. (Live: a 444 file; typing and `{save}` changed nothing on the server.)
 - [x] Saving a symlinked file changes the target, the link stays a link; a hard link keeps both names. (Under `dash` on Linux; `saves_files` test on Unix CI.)

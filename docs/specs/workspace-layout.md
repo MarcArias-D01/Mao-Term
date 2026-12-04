@@ -65,7 +65,7 @@ struct Workspace { tabs: Vec<Tab>, active: usize, sidebar: SidebarState }
 - [ ] Resizing a split resizes the PTYs on both sides.
 - [ ] Closing the last pane of a tab closes the tab; the last tab closes the window (configurable).
 - [ ] A new pane inherits cwd when shell integration is active.
-- [ ] Dragging a tab left/right reorders the tabs live (after 6 px; a plain click only activates); the active tab stays the same tab; tabs never swap back and forth under the pointer (unit tests on the step rule; not dragged live yet).
+- [x] Dragging a tab left/right reorders the tabs live (after 6 px; a plain click only activates); the active tab stays the same tab; tabs never swap back and forth under the pointer (unit tests on the step rule; dragged live on Linux, Hyprland/Wayland).
 
 ## Open questions
 
