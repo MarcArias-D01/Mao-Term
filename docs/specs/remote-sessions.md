@@ -25,6 +25,10 @@ always labeled so you know which machine you are looking at.
 - **File tree**: shows the server's files for a focused remote pane: expand folders, open a file
   in a document pane (read-only, ≤ 8 MB), *Copy path*, drag a path into the terminal, `cd` on
   double click (types `cd <path>` into the remote shell).
+- **Live server files**: a server file shown in the active tab is checked every 2 s while a pane
+  is still connected to its server; what was appended is added to the view (logs grow like
+  `tail -f`, and the viewer stays at the end if scrolled there). A file that shrank (rotated,
+  rewritten) is read again from the start. `F5` reads the file again from the server.
 - **Remote cwd**: followed when the remote shell reports it (OSC 7 with the server's hostname),
   which needs Mao-Term's integration on the server: one-click *Install integration on <host>*.
 - **System monitor**: a host switcher at the top — *This PC* | *web1* | … (one per connected
@@ -117,6 +121,11 @@ always labeled so you know which machine you are looking at.
   machine and swaps them with the focused pane; listings come from the channel
   (`Tree::needs_listing`), no watcher (a folder is listed again when re-opened). Server files open
   from a copy in `<temp>/mao-term-remote/<host>/…`, read-only (`DocPane::remote`).
+- **Following** (`Remotes`, `Needs::follow`): the agent's `tail <offset> <max> <path>` replies with
+  the file's size and only the bytes past `offset` (base64), capped so the copy stays ≤ 8 MB. New
+  bytes are appended to the local copy, and the viewer's own watcher reloads it — no second
+  reload path. A reply for an offset that a reload (`F5`) has since moved is dropped. In-place
+  edits that don't change the size aren't seen until `F5` (logs only grow).
 - **App** (`remote.rs`): `Remotes` = one channel per host; `sync(needs)` opens what the panels on
   screen need, samples every 2 s, closes after 30 s unused; timers only while needed.
 - **Agent script**: `ps` replies carry the core count, so CPU % is a share of the whole server
@@ -129,6 +138,8 @@ always labeled so you know which machine you are looking at.
 - Remote pane, panels closed: no channel.
 - Monitor open on a server: one request per 2 s, < 4 KB per response; server-side cost of reading
   `/proc` + `ps` ≈ that of `top`.
+- Server file shown: one `tail` request per 2 s per file; the reply is a size line plus only the
+  new bytes. Nothing while it isn't in the active tab or its server's panes are closed.
 - UI thread never waits on the network: everything arrives as events; stale responses dropped.
 
 ## Acceptance criteria
@@ -142,6 +153,7 @@ always labeled so you know which machine you are looking at.
 - [x] Linux client: no second password/2FA prompt for connections opened from Mao-Term. (Live against a local test `sshd`: one login in its log for the pane and the panels together.)
 - [x] Windows client with key auth: works. (Windows 11, real servers, key without passphrase, no ssh-agent: panes, files, monitor and agents.)
 - [x] Password-only server on a Windows client: clear *Needs key-based login* message. (Live: the pane asks for the password; the side channel closes with `NeedsKeyLogin` and the panels say so.)
+- [ ] A log on the server that keeps growing updates in its document pane within ~2 s and stays at the end; a rotated (truncated) log starts over; `F5` reads it again. (`tail` verb tested through the real script under `sh` — appended bytes, `max` cap, truncation; app wiring compiles and unit tests pass. Not exercised live yet.)
 - [x] No remote pane → 0 extra threads, 0% idle CPU. Measured with a remote pane too (release, 10 s idle): explorer 2 ticks, agents 13, monitor showing the server 7 (local sampling stops meanwhile).
 
 ## Pending
