@@ -399,12 +399,12 @@ mod tests {
             assert!(ok, "{body}");
             parse::tail(&body).expect("tail reply")
         };
-        assert_eq!(tail(&mut ch, 21, 1000), (21, Vec::new()));
+        assert_eq!(tail(&mut ch, 22, 1000), (22, Vec::new()));
         std::fs::write(&file, b"\x00\xffhello\n@@mao-end 9 0\nmore\n").unwrap();
-        assert_eq!(tail(&mut ch, 21, 1000), (26, b"more\n".to_vec()));
-        assert_eq!(tail(&mut ch, 21, 2), (26, b"mo".to_vec()));
+        assert_eq!(tail(&mut ch, 22, 1000), (27, b"more\n".to_vec()));
+        assert_eq!(tail(&mut ch, 22, 2), (27, b"mo".to_vec()));
         // Truncated (rotated): the size says so, nothing is sent.
-        assert_eq!(tail(&mut ch, 100, 1000), (26, Vec::new()));
+        assert_eq!(tail(&mut ch, 100, 1000), (27, Vec::new()));
 
         ch.request(Request::List("/definitely/missing".into()))
             .unwrap();
