@@ -210,7 +210,12 @@ impl Renderer {
                 wgpu::PresentMode::Fifo
             };
         let mut opacity = 1.0;
-        if options.opacity < 1.0 {
+        // Linux compositors take a surface with alpha at no cost, so it is
+        // always requested there: opacity can then change live from 1 too, and
+        // every window looks the same whatever opacity it started with. On
+        // Windows a translucent swapchain needs a composition visual chosen at
+        // creation, so only when asked for.
+        if options.opacity < 1.0 || !cfg!(windows) {
             let alpha = [
                 wgpu::CompositeAlphaMode::PreMultiplied,
                 wgpu::CompositeAlphaMode::PostMultiplied,

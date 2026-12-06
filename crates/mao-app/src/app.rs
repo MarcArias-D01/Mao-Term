@@ -230,7 +230,8 @@ impl App {
             .with_title("Mao-Term")
             .with_inner_size(LogicalSize::new(win_cfg.width, win_cfg.height))
             .with_decorations(!custom_frame)
-            .with_transparent(translucent)
+            // Linux: always, so opacity can change live (see the renderer).
+            .with_transparent(translucent || !cfg!(windows))
             .with_window_icon(crate::platform::app_icon());
         let attributes = crate::platform::window_attributes(attributes);
         #[cfg(windows)]
