@@ -448,13 +448,11 @@ impl Renderer {
         images: &[ImageDraw],
         ui: &UiFrame,
     ) -> Result<FrameOutcome, RenderError> {
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                // Present this one, reconfigure for the next.
-                self.surface.configure(&self.device, &self.config);
-                frame
-            }
+        // A suboptimal frame is still presented; the surface is reconfigured
+        // only after that, since wgpu refuses `configure` while a frame is held.
+        let (frame, suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
                 return Ok(FrameOutcome::Retry);
@@ -611,6 +609,9 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(frame);
         atlas.trim();
+        if suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
         Ok(FrameOutcome::Presented)
     }
 }
