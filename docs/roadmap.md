@@ -116,7 +116,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Agents panel: grouped by project, pid · uptime · CPU · memory, "tab N" when running in a Mao-Term pane (shell pid ancestry); click = go to pane / open a tab in its folder; context menu (go to pane, open in new tab, reveal, copy path/PID, sessions folder, kill with confirmation); badge on the Agents button.
 - ✅ Monitor panel: CPU graph + per-core bars, memory graph, page file, network graph, disks, uptime/OS, top processes sortable by CPU/memory with kill.
 - ✅ Status bar: agents count, CPU and RAM while a sampling panel is open.
-- ⬜ Config hot reload (new detectors without restart); background counter mode.
+- 🟨 Config hot reload: every window follows `config.toml` live ([spec](specs/config-theming.md)); ⬜ new detectors without restart; background counter mode.
 - ⬜ Sampling cost < 1% of a core (measured ~1.7% total with the monitor open).
 - ⬜ Battery, temperatures, disk I/O, per-interface network, alert thresholds; verify on Linux.
 
@@ -125,6 +125,7 @@ Next steps for startup: create the GPU device in parallel with window creation a
 - ✅ Themes: 11 built-in + user theme files, `theme = "…"` + `[colors]` overrides, live picker with preview (palette → *Select Theme…*).
 - ✅ Warp-style input box at the bottom of each pane (context line with folder, git branch and exit code; output above; live prompt hidden) — [ADR 0005](decisions/0005-bottom-input-box.md). `[input] position = "inline"` keeps the old overlay.
 - ✅ In-app settings screen with live controls, saved to `config.toml` keeping comments.
+- ✅ Your own theme: *New from current* (Settings / palette) writes `themes/<name>.toml` from the colors on screen, activates it and opens it for editing; each save applies live ([spec](specs/config-theming.md)).
 - ✅ Glass look on Windows 11 (translucent background + Acrylic/Mica backdrop) and custom title bar (no OS caption; window buttons in the tab bar). Idle CPU still 0%.
 - ✅ Panel buttons moved from the left activity bar to the right end of the tab bar as small rounded buttons (renderer: rounded, antialiased UI rects).
 - ✅ Document header: *Preview \| Source* segmented control, *Wrap* toggle, *Default app ↗*, close button.

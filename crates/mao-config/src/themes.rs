@@ -141,6 +141,112 @@ fn same_name(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Names of the 16 ANSI colors, in order (comments of a written theme).
+const ANSI_NAMES: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright black",
+    "bright red",
+    "bright green",
+    "bright yellow",
+    "bright blue",
+    "bright magenta",
+    "bright cyan",
+    "bright white",
+];
+
+/// The text of a theme file named `name` with `colors`, commented for editing.
+pub fn to_toml(name: &str, colors: &ThemeConfig) -> String {
+    use std::fmt::Write;
+    let mut out = String::from(
+        "# Mao-Term theme. Save (Ctrl+S) to see the changes live.\n\
+         # Colors are \"#rrggbb\". `name` is how config.toml refers to it (theme = \"…\").\n",
+    );
+    let _ = writeln!(out, "name = {}", toml::Value::String(name.to_owned()));
+    let _ = writeln!(out, "background = \"{}\"", colors.background);
+    let _ = writeln!(out, "foreground = \"{}\"", colors.foreground);
+    let _ = writeln!(out, "cursor = \"{}\"", colors.cursor);
+    let _ = writeln!(out, "selection = \"{}\"", colors.selection);
+    out.push_str("ansi = [\n");
+    for (color, label) in colors.ansi.iter().zip(ANSI_NAMES) {
+        let _ = writeln!(out, "    \"{color}\", # {label}");
+    }
+    out.push_str("]\n");
+    out
+}
+
+/// File name stem for a theme name: lowercase letters/digits joined by `-`.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-');
+    if out.is_empty() {
+        "theme".to_owned()
+    } else {
+        out.to_owned()
+    }
+}
+
+/// Writes a new theme `name` with `colors` into `dir` as `<slug>.toml`
+/// (`-2`, `-3`… if taken; never overwrites). Refuses an empty name or one
+/// that is already a theme (built-in or in `dir`).
+pub fn create(dir: &Path, name: &str, colors: &ThemeConfig) -> std::io::Result<PathBuf> {
+    use std::io::{Error, ErrorKind};
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the theme needs a name",
+        ));
+    }
+    if builtin()
+        .into_iter()
+        .chain(load_dir(dir))
+        .any(|t| same_name(&t.name, name))
+    {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            format!("there is already a theme called \"{name}\""),
+        ));
+    }
+    std::fs::create_dir_all(dir)?;
+    let stem = slug(name);
+    let text = to_toml(name, colors);
+    for n in 1.. {
+        let file = if n == 1 {
+            format!("{stem}.toml")
+        } else {
+            format!("{stem}-{n}.toml")
+        };
+        let path = dir.join(file);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, text.as_bytes())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("invariant: some numbered file name is free")
+}
+
 /// Writes `theme = "<name>"` into the config file, keeping everything else.
 pub fn save_choice(path: &Path, name: &str) -> std::io::Result<()> {
     let text = match std::fs::read_to_string(path) {
@@ -148,10 +254,7 @@ pub fn save_choice(path: &Path, name: &str) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::CONFIG_TEMPLATE.to_owned(),
         Err(e) => return Err(e),
     };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, set_theme_line(&text, name))
+    crate::write_atomic(path, &set_theme_line(&text, name))
 }
 
 /// Sets the top-level `theme` key in a TOML document's text.
@@ -195,6 +298,30 @@ fn set_theme_line(text: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creates_a_theme_from_colors() {
+        let dir = std::env::temp_dir().join(format!("mao-theme-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let colors = find_builtin("Dracula").colors;
+        let path = create(&dir, "  Mi \"tema\" #1 ", &colors).unwrap();
+        assert_eq!(path.file_name().unwrap(), "mi-tema-1.toml");
+        let theme = load_dir(&dir).into_iter().next().unwrap();
+        assert_eq!(theme.name, "Mi \"tema\" #1");
+        assert_eq!(theme.colors, colors);
+        // Same name again, or a built-in's: refused.
+        assert!(create(&dir, "mi \"TEMA\" #1", &colors).is_err());
+        assert!(create(&dir, "dracula", &colors).is_err());
+        assert!(create(&dir, "  ", &colors).is_err());
+        // A different name with the same file name: numbered, not overwritten.
+        let other = create(&dir, "Mi tema 1", &colors).unwrap();
+        assert_eq!(other.file_name().unwrap(), "mi-tema-1-2.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn find_builtin(name: &str) -> Theme {
+        builtin().into_iter().find(|t| t.name == name).unwrap()
+    }
 
     #[test]
     fn builtins_parse_and_default_matches() {

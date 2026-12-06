@@ -1397,6 +1397,7 @@ name = "mao-config"
 version = "1.2.0"
 dependencies = [
  "directories",
+ "notify",
  "serde",
  "thiserror 2.0.21",
  "toml",

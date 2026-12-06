@@ -37,6 +37,7 @@ pub enum Action {
     OpenSettings,
     OpenSettingsFile,
     SelectTheme,
+    NewTheme,
     OpenThemesFolder,
     /// Document panes.
     ToggleMarkdownSource,
@@ -101,6 +102,7 @@ impl Action {
             Self::OpenSettings => "Open Settings",
             Self::OpenSettingsFile => "Open Settings File (config.toml)",
             Self::SelectTheme => "Select Theme…",
+            Self::NewTheme => "New Theme from Current…",
             Self::OpenThemesFolder => "Open Themes Folder",
             Self::ToggleMarkdownSource => "Toggle Markdown Source",
             Self::ToggleWordWrap => "Toggle Word Wrap",
@@ -158,6 +160,7 @@ impl Action {
             | Self::ToggleMarkdownSource
             | Self::OpenDocumentExternally
             | Self::SelectTheme
+            | Self::NewTheme
             | Self::OpenSettingsFile
             | Self::OpenThemesFolder
             | Self::SummonMascot
@@ -204,6 +207,7 @@ pub const PALETTE: &[Action] = &[
     Action::InstallServerIntegration,
     Action::UninstallServerIntegration,
     Action::SelectTheme,
+    Action::NewTheme,
     Action::OpenThemesFolder,
     Action::OpenSettings,
     Action::OpenSettingsFile,

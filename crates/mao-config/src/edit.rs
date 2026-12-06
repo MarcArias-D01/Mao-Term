@@ -23,10 +23,7 @@ pub fn set(path: &Path, section: &str, key: &str, v: Value) -> std::io::Result<(
         Err(e) => return Err(e),
     };
     let new = set_in(&text, section, key, v).map_err(std::io::Error::other)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, new)
+    crate::write_atomic(path, &new)
 }
 
 /// The same on a document's text.

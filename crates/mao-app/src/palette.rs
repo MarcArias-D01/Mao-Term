@@ -33,6 +33,8 @@ pub enum Mode {
     },
     /// SSH hosts: (alias, `user@hostname:port`).
     Hosts(Vec<(String, String)>),
+    /// The query is the name of a new theme (no list).
+    NewTheme,
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +90,22 @@ impl Palette {
         p
     }
 
+    /// Asks for the name of a new theme.
+    pub fn new_theme() -> Self {
+        Self {
+            mode: Mode::NewTheme,
+            ..Self::default()
+        }
+    }
+
+    /// The typed name, when asking for a new theme's name.
+    pub fn new_theme_name(&self) -> Option<&str> {
+        match self.mode {
+            Mode::NewTheme => Some(self.query.trim()).filter(|n| !n.is_empty()),
+            _ => None,
+        }
+    }
+
     /// SSH host picker.
     pub fn hosts(hosts: Vec<(String, String)>) -> Self {
         let mut p = Self {
@@ -123,6 +141,7 @@ impl Palette {
                 "No SSH hosts yet: add them with Edit SSH Config"
             }
             Mode::Hosts(_) => "Connect to an SSH host (Enter: new tab, Ctrl+Enter: split right)",
+            Mode::NewTheme => "Name of your new theme (Enter: create it from the current colors)",
         }
     }
 
@@ -136,7 +155,7 @@ impl Palette {
     pub fn original_theme(&self) -> Option<&str> {
         match &self.mode {
             Mode::Themes { original, .. } => Some(original),
-            Mode::Commands | Mode::Fonts { .. } | Mode::Hosts(_) => None,
+            Mode::Commands | Mode::Fonts { .. } | Mode::Hosts(_) | Mode::NewTheme => None,
         }
     }
 
@@ -240,6 +259,7 @@ impl Palette {
                 .enumerate()
                 .map(|(i, (a, t))| (Item::Host(i), format!("{a} {t}")))
                 .collect(),
+            Mode::NewTheme => Vec::new(),
         };
         let mut scored: Vec<(i32, usize, Item)> = names
             .into_iter()

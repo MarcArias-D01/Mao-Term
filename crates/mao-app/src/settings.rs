@@ -9,6 +9,7 @@ use crate::chrome::Metrics;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Theme,
+    NewTheme,
     Font,
     FontSize,
     Opacity,
@@ -60,6 +61,7 @@ pub enum Entry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     PickTheme,
+    NewTheme,
     PickFont,
     SetFont(String),
     FontSize(f32),
@@ -107,6 +109,12 @@ pub fn entries(config: &Config, font_in_use: &str, translucency: bool) -> Vec<En
             "Theme",
             "Colors of the terminal and the interface.",
             Control::Button(theme),
+        ),
+        row(
+            Key::NewTheme,
+            "Your own theme",
+            "Copies the current colors to a theme file you can edit.",
+            Control::Button("New from current".into()),
         ),
         row(
             Key::Font,
@@ -298,6 +306,7 @@ impl Row {
             Control::Choice { .. } => self.adjust(1),
             Control::Button(_) => Some(match self.key {
                 Key::Theme => Change::PickTheme,
+                Key::NewTheme => Change::NewTheme,
                 Key::Font => Change::PickFont,
                 Key::ConfigFile => Change::OpenConfigFile,
                 Key::ThemesFolder => Change::OpenThemesFolder,

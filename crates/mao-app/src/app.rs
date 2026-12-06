@@ -64,6 +64,8 @@ pub enum UserEvent {
     Ssh(Vec<mao_ssh::Host>),
     /// From the data channel to a server (`host` as typed after `ssh`).
     Remote(String, mao_remote::Event),
+    /// `config.toml` was reloaded after a change, and when it was read.
+    Config(Result<Box<Config>, String>, Instant),
 }
 
 /// A tree entry being dragged (to drop its path on a terminal).
@@ -157,6 +159,8 @@ struct Win {
     /// Theme to apply (previewed, or kept when `true`), handled by `App`
     /// because the config changes.
     theme_request: Option<(String, bool)>,
+    /// A new theme's name typed in the palette (created by the app).
+    new_theme_request: Option<String>,
     /// System sampler; created when a panel first needs it.
     sampler: Option<mao_sysmon::Sampler>,
     /// Keeps the SSH hosts fresh (`~/.ssh` watcher); `None` without a home dir.
@@ -188,6 +192,10 @@ pub struct App {
     started: Instant,
     win: Option<Win>,
     fatal: Option<anyhow::Error>,
+    /// Reloads `config.toml` when it changes (other windows, editors).
+    _config_watch: Option<mao_config::watch::ConfigWatcher>,
+    /// When this window last wrote `config.toml` (to drop stale reloads).
+    config_saved_at: Option<Instant>,
 }
 
 impl App {
@@ -198,6 +206,7 @@ impl App {
         proxy: EventLoopProxy<UserEvent>,
         started: Instant,
     ) -> Self {
+        let config_watch = start_config_watch(&proxy);
         Self {
             config,
             fonts: Some(fonts),
@@ -206,6 +215,8 @@ impl App {
             started,
             win: None,
             fatal: None,
+            _config_watch: config_watch,
+            config_saved_at: None,
         }
     }
 
@@ -356,6 +367,7 @@ impl App {
             slider_drag: None,
             title_click: None,
             theme_request: None,
+            new_theme_request: None,
             sampler: None,
             ssh: mao_ssh::ssh_dir().map(|dir| {
                 let proxy = self.proxy.clone();
@@ -1414,6 +1426,10 @@ impl Win {
                 self.palette = Some(Palette::new());
                 self.window.request_redraw();
             }
+            Action::NewTheme => {
+                self.palette = Some(Palette::new_theme());
+                self.window.request_redraw();
+            }
             Action::SelectTheme => {
                 let current = config
                     .theme_name()
@@ -1968,6 +1984,12 @@ impl Win {
                 self.palette = None;
             }
             Key::Named(NamedKey::Enter) => {
+                if let Some(name) = palette.new_theme_name() {
+                    self.new_theme_request = Some(name.to_owned());
+                    self.palette = None;
+                    self.window.request_redraw();
+                    return Flow::Continue;
+                }
                 let item = palette.selected_item();
                 let theme = item.and_then(|i| palette.theme(i)).map(|t| t.name.clone());
                 if let Some(font) = item.and_then(|i| palette.font(i)) {
@@ -4046,6 +4068,9 @@ impl ApplicationHandler<UserEvent> for App {
                 tracing::debug!(count = names.len(), "PATH executables scanned");
                 w.engine.set_executables(names);
             }
+            UserEvent::Config(loaded, read_at) => {
+                self.on_config_reloaded(loaded.map(|c| *c), read_at);
+            }
         }
     }
 
@@ -4128,6 +4153,7 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.exit();
         }
         self.handle_theme_request();
+        self.handle_new_theme();
         self.handle_settings_change();
     }
 }
@@ -4151,10 +4177,16 @@ impl App {
         } else {
             self.config.set_theme(&theme);
         }
+        // The settings screen (if open) shows the theme's name.
+        w.refresh_settings(&self.config);
+        w.window.request_redraw();
         if keep {
             match mao_config::config_file_path() {
                 Some(path) => match mao_config::themes::save_choice(&path, &theme.name) {
-                    Ok(()) => tracing::info!(theme = theme.name, "theme saved"),
+                    Ok(()) => {
+                        self.config_saved_at = Some(Instant::now());
+                        tracing::info!(theme = theme.name, "theme saved");
+                    }
                     Err(e) => tracing::error!("cannot save the theme choice: {e}"),
                 },
                 None => tracing::warn!("no config directory; theme not saved"),
@@ -4164,123 +4196,273 @@ impl App {
 }
 
 impl App {
+    /// Creates the theme the user named from the colors on screen, makes it
+    /// the active one and opens its file for editing (saves apply live).
+    fn handle_new_theme(&mut self) {
+        let Some(w) = self.win.as_mut() else {
+            return;
+        };
+        let Some(name) = w.new_theme_request.take() else {
+            return;
+        };
+        let created = mao_config::themes::themes_dir()
+            .ok_or_else(|| std::io::Error::other("no config directory on this system"))
+            .and_then(|dir| mao_config::themes::create(&dir, &name, &self.config.palette));
+        match created {
+            Ok(path) => {
+                tracing::info!(path = %path.display(), "theme created");
+                w.theme_request = Some((name.trim().to_owned(), true));
+                self.handle_theme_request();
+                let Some(w) = self.win.as_mut() else {
+                    return;
+                };
+                w.settings = None;
+                w.open_document(&self.config, &path, true);
+                w.window.request_redraw();
+            }
+            Err(e) => {
+                tracing::warn!("cannot create the theme: {e}");
+                if let Some(id) = w.ws.focused_id() {
+                    w.mascot.show(
+                        id,
+                        mascot::Mood::Error,
+                        vec![format!("Cannot create the theme: {e}")],
+                        mascot::HOLD_SUMMON,
+                        Instant::now(),
+                    );
+                }
+                w.window.request_redraw();
+            }
+        }
+    }
+
     /// Applies a change made on the settings screen and saves it.
     fn handle_settings_change(&mut self) {
-        use crate::settings::Change;
-        use mao_config::edit::{self, Value};
         let Some(w) = self.win.as_mut() else {
             return;
         };
         let Some(change) = w.settings_change.take() else {
             return;
         };
-        let config = &mut self.config;
-        let save = |section: &str, key: &str, v: Value| {
-            if let Some(path) = mao_config::config_file_path()
-                && let Err(e) = edit::set(&path, section, key, v)
-            {
-                tracing::error!("cannot save the setting {section}.{key}: {e}");
-            }
-        };
-        match change {
-            Change::PickTheme => {
-                w.run(config, Action::SelectTheme);
-            }
-            Change::PickFont => {
-                let current = w.renderer.font_family().unwrap_or("").to_owned();
-                w.palette = Some(Palette::fonts(w.renderer.monospace_families(), &current));
-            }
-            Change::SetFont(family) => {
-                w.renderer.set_font_family(&family);
-                config.font.family = family.clone();
-                w.relayout(config.terminal.padding);
-                save("font", "family", Value::Str(family));
-            }
-            Change::FontSize(v) => {
-                config.font.size = v;
-                w.set_font_size(config, v);
-                save("font", "size", Value::Float(f64::from(v)));
-            }
-            Change::Opacity(v) => {
-                config.window.opacity = v;
-                w.renderer.set_opacity(v);
-                save("window", "opacity", Value::Float(f64::from(v)));
-            }
-            Change::Tint(v) => {
-                config.window.tint = v;
-                w.renderer.set_tint(v);
-                save("window", "tint", Value::Float(f64::from(v)));
-            }
-            Change::Backdrop(b) => {
-                config.window.backdrop = b;
-                crate::platform::set_backdrop(&w.window, b);
-                let name = match b {
-                    mao_config::Backdrop::Acrylic => "acrylic",
-                    mao_config::Backdrop::Mica => "mica",
-                    mao_config::Backdrop::None => "none",
-                };
-                save("window", "backdrop", Value::Str(name.into()));
-            }
-            Change::TitleBar(d) => {
-                config.window.decorations = d;
-                w.custom_frame = d == mao_config::Decorations::Custom;
-                w.window.set_decorations(!w.custom_frame);
-                w.relayout(config.terminal.padding);
-                let name = if w.custom_frame { "custom" } else { "system" };
-                save("window", "decorations", Value::Str(name.into()));
-            }
-            Change::InputPosition(p) => {
-                config.input.position = p;
-                w.input_bottom = config.input.editor && p == mao_config::InputPosition::Bottom;
-                w.relayout(config.terminal.padding);
-                let name = if p == mao_config::InputPosition::Bottom {
-                    "bottom"
-                } else {
-                    "inline"
-                };
-                save("input", "position", Value::Str(name.into()));
-            }
-            Change::SidebarPosition(p) => {
-                config.sidebar.position = p;
-                w.sidebar_right = p == mao_config::SidebarPosition::Right;
-                w.relayout(config.terminal.padding);
-                let name = if w.sidebar_right { "right" } else { "left" };
-                save("sidebar", "position", Value::Str(name.into()));
-            }
-            Change::Editor(on) => {
-                config.input.editor = on;
-                w.editor_enabled = on;
-                w.input_bottom = on && config.input.position == mao_config::InputPosition::Bottom;
-                w.relayout(config.terminal.padding);
-                save("input", "editor", Value::Bool(on));
-            }
-            Change::Mascot(on) => {
-                config.mascot.enabled = on;
-                w.mascot_enabled = on;
-                if !on {
-                    w.mascot.dismiss();
-                }
-                save("mascot", "enabled", Value::Bool(on));
-            }
-            Change::Suggestions(on) => {
-                config.input.suggestions = on;
-                save("input", "suggestions", Value::Bool(on));
-            }
-            Change::Padding(v) => {
-                config.terminal.padding = v;
-                w.relayout(v);
-                save("terminal", "padding", Value::Float(f64::from(v)));
-            }
-            Change::OpenConfigFile => {
-                w.run(config, Action::OpenSettingsFile);
-            }
-            Change::OpenThemesFolder => {
-                w.run(config, Action::OpenThemesFolder);
+        if let Some((section, key, v)) = apply_change(w, &mut self.config, &change)
+            && let Some(path) = mao_config::config_file_path()
+        {
+            match mao_config::edit::set(&path, section, key, v) {
+                Ok(()) => self.config_saved_at = Some(Instant::now()),
+                Err(e) => tracing::error!("cannot save the setting {section}.{key}: {e}"),
             }
         }
-        w.refresh_settings(config);
+        w.refresh_settings(&self.config);
         w.window.request_redraw();
     }
+
+    /// Follows `config.toml` after it changed on disk (another window, an
+    /// editor): applies what can change live, keeps the rest for new tabs and
+    /// the next start. `read_at` is when the file was read: a read older than
+    /// our own last save is stale (the save will trigger another reload).
+    fn on_config_reloaded(&mut self, loaded: Result<Config, String>, read_at: Instant) {
+        let new = match loaded {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(
+                    "config.toml changed but cannot be loaded, keeping the current one: {e}"
+                );
+                return;
+            }
+        };
+        if self.config_saved_at.is_some_and(|saved| read_at < saved) || new == self.config {
+            return;
+        }
+        tracing::info!("config.toml changed, applying it");
+        let Some(w) = self.win.as_mut() else {
+            self.config = new;
+            return;
+        };
+        for change in reload_changes(&self.config, &new) {
+            apply_change(w, &mut self.config, &change);
+        }
+        let palette_changed = new.palette != self.config.palette;
+        self.config = new;
+        if palette_changed {
+            w.apply_theme(&self.config);
+        }
+        w.refresh_settings(&self.config);
+        w.window.request_redraw();
+    }
+}
+
+/// Applies a settings change to the window and the config; returns what to
+/// write to `config.toml` (`None` for actions that only open something).
+fn apply_change(
+    w: &mut Win,
+    config: &mut Config,
+    change: &crate::settings::Change,
+) -> Option<(&'static str, &'static str, mao_config::edit::Value)> {
+    use crate::settings::Change;
+    use mao_config::edit::Value;
+    match change.clone() {
+        Change::PickTheme => {
+            w.run(config, Action::SelectTheme);
+            None
+        }
+        Change::PickFont => {
+            let current = w.renderer.font_family().unwrap_or("").to_owned();
+            w.palette = Some(Palette::fonts(w.renderer.monospace_families(), &current));
+            None
+        }
+        Change::SetFont(family) => {
+            w.renderer.set_font_family(&family);
+            config.font.family = family.clone();
+            w.relayout(config.terminal.padding);
+            Some(("font", "family", Value::Str(family)))
+        }
+        Change::FontSize(v) => {
+            config.font.size = v;
+            w.set_font_size(config, v);
+            Some(("font", "size", Value::Float(f64::from(v))))
+        }
+        Change::Opacity(v) => {
+            config.window.opacity = v;
+            w.renderer.set_opacity(v);
+            Some(("window", "opacity", Value::Float(f64::from(v))))
+        }
+        Change::Tint(v) => {
+            config.window.tint = v;
+            w.renderer.set_tint(v);
+            Some(("window", "tint", Value::Float(f64::from(v))))
+        }
+        Change::Backdrop(b) => {
+            config.window.backdrop = b;
+            crate::platform::set_backdrop(&w.window, b);
+            let name = match b {
+                mao_config::Backdrop::Acrylic => "acrylic",
+                mao_config::Backdrop::Mica => "mica",
+                mao_config::Backdrop::None => "none",
+            };
+            Some(("window", "backdrop", Value::Str(name.into())))
+        }
+        Change::TitleBar(d) => {
+            config.window.decorations = d;
+            w.custom_frame = d == mao_config::Decorations::Custom;
+            w.window.set_decorations(!w.custom_frame);
+            w.relayout(config.terminal.padding);
+            let name = if w.custom_frame { "custom" } else { "system" };
+            Some(("window", "decorations", Value::Str(name.into())))
+        }
+        Change::InputPosition(p) => {
+            config.input.position = p;
+            w.input_bottom = config.input.editor && p == mao_config::InputPosition::Bottom;
+            w.relayout(config.terminal.padding);
+            let name = if p == mao_config::InputPosition::Bottom {
+                "bottom"
+            } else {
+                "inline"
+            };
+            Some(("input", "position", Value::Str(name.into())))
+        }
+        Change::SidebarPosition(p) => {
+            config.sidebar.position = p;
+            w.sidebar_right = p == mao_config::SidebarPosition::Right;
+            w.relayout(config.terminal.padding);
+            let name = if w.sidebar_right { "right" } else { "left" };
+            Some(("sidebar", "position", Value::Str(name.into())))
+        }
+        Change::Editor(on) => {
+            config.input.editor = on;
+            w.editor_enabled = on;
+            w.input_bottom = on && config.input.position == mao_config::InputPosition::Bottom;
+            w.relayout(config.terminal.padding);
+            Some(("input", "editor", Value::Bool(on)))
+        }
+        Change::Mascot(on) => {
+            config.mascot.enabled = on;
+            w.mascot_enabled = on;
+            if !on {
+                w.mascot.dismiss();
+            }
+            Some(("mascot", "enabled", Value::Bool(on)))
+        }
+        Change::Suggestions(on) => {
+            config.input.suggestions = on;
+            Some(("input", "suggestions", Value::Bool(on)))
+        }
+        Change::Padding(v) => {
+            config.terminal.padding = v;
+            w.relayout(v);
+            Some(("terminal", "padding", Value::Float(f64::from(v))))
+        }
+        Change::OpenConfigFile => {
+            w.run(config, Action::OpenSettingsFile);
+            None
+        }
+        Change::OpenThemesFolder => {
+            w.run(config, Action::OpenThemesFolder);
+            None
+        }
+        Change::NewTheme => {
+            w.run(config, Action::NewTheme);
+            None
+        }
+    }
+}
+
+/// The live-applicable differences between two configs, as settings changes.
+fn reload_changes(old: &Config, new: &Config) -> Vec<crate::settings::Change> {
+    use crate::settings::Change;
+    let mut out = Vec::new();
+    if new.font.family != old.font.family {
+        out.push(Change::SetFont(new.font.family.clone()));
+    }
+    if new.font.size != old.font.size {
+        out.push(Change::FontSize(new.font.size));
+    }
+    if new.window.opacity != old.window.opacity {
+        out.push(Change::Opacity(new.window.opacity));
+    }
+    if new.window.tint != old.window.tint {
+        out.push(Change::Tint(new.window.tint));
+    }
+    if new.window.backdrop != old.window.backdrop {
+        out.push(Change::Backdrop(new.window.backdrop));
+    }
+    if new.window.decorations != old.window.decorations {
+        out.push(Change::TitleBar(new.window.decorations));
+    }
+    if new.sidebar.position != old.sidebar.position {
+        out.push(Change::SidebarPosition(new.sidebar.position));
+    }
+    // The editor before its position: the position's effect depends on it.
+    if new.input.editor != old.input.editor {
+        out.push(Change::Editor(new.input.editor));
+    }
+    if new.input.position != old.input.position {
+        out.push(Change::InputPosition(new.input.position));
+    }
+    if new.input.suggestions != old.input.suggestions {
+        out.push(Change::Suggestions(new.input.suggestions));
+    }
+    if new.mascot.enabled != old.mascot.enabled {
+        out.push(Change::Mascot(new.mascot.enabled));
+    }
+    if new.terminal.padding != old.terminal.padding {
+        out.push(Change::Padding(new.terminal.padding));
+    }
+    out
+}
+
+/// Watches the config folder, sending every reload to the UI thread.
+fn start_config_watch(
+    proxy: &EventLoopProxy<UserEvent>,
+) -> Option<mao_config::watch::ConfigWatcher> {
+    let dir = mao_config::config_dir()?;
+    let proxy = proxy.clone();
+    mao_config::watch::ConfigWatcher::start(dir, move |loaded| {
+        let read_at = Instant::now();
+        let loaded = loaded.map_err(|e| e.to_string()).map(Box::new);
+        let _ = proxy.send_event(UserEvent::Config(loaded, read_at));
+    })
+    .map_err(|e| tracing::warn!("cannot watch the config folder: {e}"))
+    .ok()
 }
 
 /// The colors `theme` would give with the config's overrides.
@@ -4600,5 +4782,30 @@ mod tests {
         // Scrolled back: the cursor is below the viewport, the screen is full
         // (it used to count 0 rows and push the history off the screen).
         assert_eq!(rows_in_use(None, 25), 25);
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::reload_changes;
+    use crate::settings::Change;
+    use mao_config::Config;
+
+    #[test]
+    fn only_what_changed_editor_before_position() {
+        let old = Config::default();
+        assert!(reload_changes(&old, &old).is_empty());
+        let mut new = old.clone();
+        new.window.opacity = 0.42;
+        new.input.position = mao_config::InputPosition::Inline;
+        new.input.editor = !old.input.editor;
+        assert_eq!(
+            reload_changes(&old, &new),
+            vec![
+                Change::Opacity(0.42),
+                Change::Editor(new.input.editor),
+                Change::InputPosition(mao_config::InputPosition::Inline),
+            ]
+        );
     }
 }

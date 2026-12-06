@@ -6,6 +6,7 @@
 mod color;
 pub mod edit;
 pub mod themes;
+pub mod watch;
 
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,8 @@ pub enum ConfigError {
         #[source]
         source: toml::de::Error,
     },
+    #[error("theme \"{0}\" not found or invalid")]
+    UnknownTheme(String),
 }
 
 /// Root configuration.
@@ -531,6 +534,23 @@ pub fn ensure_config_file() -> std::io::Result<PathBuf> {
         std::fs::write(&path, CONFIG_TEMPLATE)?;
     }
     Ok(path)
+}
+
+/// Writes `text` to `path` through a temporary file and a rename, so a reader
+/// (another Mao-Term window reloading) never sees a half-written file. A
+/// symlinked config (dotfiles) is written through to its target.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// Full path of the user config file.
