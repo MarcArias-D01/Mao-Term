@@ -587,7 +587,12 @@ pub fn draw_monitor(ui: &mut UiFrame, s: &DrawState<'_>) -> PanelHits {
     y += graph_h + m.px(6.0);
     if snap.swap_total > 0 {
         let swap_pct = pct(snap.swap_used, snap.swap_total);
-        let label = if cfg!(windows) { "Page file" } else { "Swap" };
+        // Disk used as overflow RAM; Windows calls it the page file.
+        let label = if cfg!(windows) {
+            "Swap (page file)"
+        } else {
+            "Swap"
+        };
         title(
             ui,
             y,

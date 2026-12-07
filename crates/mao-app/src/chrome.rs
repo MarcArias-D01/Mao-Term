@@ -1787,6 +1787,21 @@ fn draw_settings(ui: &mut UiFrame, s: &DrawState<'_>, view: &SettingsView, entri
     if *s.hover == Hit::SettingsClose {
         ui.rect(g.close.x, g.close.y, g.close.w, g.close.h, c.hover);
     }
+    // Which build this is (to tell what a bug report is about).
+    let version_x = card.x + card.w * 0.5;
+    ui.texts.push(text(
+        KEY_SETTINGS | 3,
+        concat!("Mao-Term ", env!("CARGO_PKG_VERSION")),
+        Rect::new(
+            version_x,
+            card.y + m.px(10.0),
+            (g.close.x - m.px(8.0) - version_x).max(0.0),
+            m.px(30.0),
+        ),
+        m.ui_text * 0.85,
+        c.dim,
+        Align::Right,
+    ));
     ui.texts.push(text(
         KEY_SETTINGS | 2,
         "×",
