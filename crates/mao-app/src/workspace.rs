@@ -203,28 +203,36 @@ fn moved_index(i: usize, from: usize, to: usize) -> usize {
     }
 }
 
-/// Where a tab dragged with the pointer at `x` belongs: one step left or right
-/// of `from`, or `from`. A step is taken only past the neighbor's middle and
-/// when the pointer would still be over the dragged tab after the swap, so
-/// tabs of different widths never swap back and forth.
-pub fn drag_step(tabs: &[Rect], from: usize, x: f32) -> usize {
+/// Where a dragged tab drawn with its left edge at `left` belongs: one step
+/// left or right of `from`, or `from`. A step is taken once the tab's leading
+/// edge passes the neighbor's middle. That is stable for any widths: right
+/// after a step the other edge is already past the swapped neighbor's middle,
+/// so the reverse step needs the tab to move back first.
+pub fn drag_step(tabs: &[Rect], from: usize, left: f32) -> usize {
     let Some(cur) = tabs.get(from) else {
         return from;
     };
     if let Some(next) = tabs.get(from + 1)
-        && x > next.x + next.w / 2.0
-        && x >= cur.x + next.w
+        && left + cur.w > next.x + next.w / 2.0
     {
         return from + 1;
     }
     if from > 0
         && let Some(prev) = tabs.get(from - 1)
-        && x < prev.x + prev.w / 2.0
-        && x < prev.x + cur.w
+        && left < prev.x + prev.w / 2.0
     {
         return from - 1;
     }
     from
+}
+
+/// Left edge of a tab of width `w` dragged by the pointer at `x` (held `grab`
+/// pixels from its left edge), kept within the tab strip `tabs`.
+pub fn lifted_left(tabs: &[Rect], w: f32, x: f32, grab: f32) -> f32 {
+    let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
+        return x - grab;
+    };
+    (x - grab).clamp(first.x, (last.right() - w).max(first.x))
 }
 
 #[cfg(test)]
@@ -253,35 +261,41 @@ mod tests {
     }
 
     #[test]
-    fn drag_steps_past_the_neighbors_middle() {
+    fn drag_steps_when_the_leading_edge_passes_the_middle() {
         let t = tabs(&[100.0, 100.0, 100.0]);
-        assert_eq!(drag_step(&t, 1, 150.0), 1);
-        assert_eq!(drag_step(&t, 1, 249.0), 1);
-        assert_eq!(drag_step(&t, 1, 251.0), 2);
+        // Tab 1 (100..200) dragged right: its right edge vs tab 2's middle (250).
+        assert_eq!(drag_step(&t, 1, 149.0), 1);
+        assert_eq!(drag_step(&t, 1, 151.0), 2);
+        // Dragged left: its left edge vs tab 0's middle (50).
+        assert_eq!(drag_step(&t, 1, 51.0), 1);
         assert_eq!(drag_step(&t, 1, 49.0), 0);
         assert_eq!(drag_step(&t, 0, -20.0), 0);
         assert_eq!(drag_step(&t, 2, 400.0), 2);
+        assert_eq!(drag_step(&t, 9, 0.0), 9);
     }
 
     #[test]
     fn different_widths_never_swap_back_and_forth() {
-        // A wide tab (200) dragged right over a narrow one (50) and back.
-        for x in [0.0f32, 60.0, 120.0, 180.0, 226.0, 240.0, 249.0] {
-            let t = tabs(&[200.0, 50.0]);
-            let to = drag_step(&t, 0, x);
-            if to == 1 {
-                // After the swap: [50, 200], the dragged tab is at 1.
-                let t = tabs(&[50.0, 200.0]);
-                assert_eq!(drag_step(&t, 1, x), 1, "x = {x}");
+        for (widths, from) in [([200.0f32, 50.0], 0usize), ([50.0, 200.0], 1)] {
+            let w = widths[from];
+            for step in 0..=100 {
+                let left = -100.0 + step as f32 * 4.0;
+                let to = drag_step(&tabs(&widths), from, left);
+                if to != from {
+                    // After the swap the same position keeps the new slot.
+                    let swapped = tabs(&[widths[1], widths[0]]);
+                    assert_eq!(drag_step(&swapped, to, left), to, "left = {left}, w = {w}");
+                }
             }
         }
-        for x in [0.0f32, 10.0, 20.0, 40.0, 49.0] {
-            let t = tabs(&[50.0, 200.0]);
-            let to = drag_step(&t, 1, x);
-            if to == 0 {
-                let t = tabs(&[200.0, 50.0]);
-                assert_eq!(drag_step(&t, 0, x), 0, "x = {x}");
-            }
-        }
+    }
+
+    #[test]
+    fn lifted_tab_stays_in_the_strip() {
+        let t = tabs(&[100.0, 100.0, 100.0]);
+        assert_eq!(lifted_left(&t, 100.0, 150.0, 30.0), 120.0);
+        assert_eq!(lifted_left(&t, 100.0, 10.0, 30.0), 0.0);
+        assert_eq!(lifted_left(&t, 100.0, 900.0, 30.0), 200.0);
+        assert_eq!(lifted_left(&[], 100.0, 50.0, 30.0), 20.0);
     }
 }

@@ -82,6 +82,8 @@ struct TabDrag {
     /// Where the dragged tab is now.
     index: usize,
     start: PhysicalPosition<f64>,
+    /// Pointer distance from the tab's left edge when pressed.
+    grab: f32,
     /// Moved far enough to count as a drag (a click only activates).
     active: bool,
 }
@@ -135,6 +137,10 @@ struct Win {
     sidebar_resize: bool,
     tree_drag: Option<TreeDrag>,
     tab_drag: Option<TabDrag>,
+    /// Tabs sliding to their slots after a reorder.
+    tab_slides: crate::tabslide::TabSlides,
+    /// Per-slot horizontal offset of the tabs this frame (reused buffer).
+    tab_dx: Vec<f32>,
     /// Loads documents; created when the first one is opened.
     docs: Option<mao_docs::DocService>,
     doc_theme: mao_docs::Theme,
@@ -354,6 +360,8 @@ impl App {
             sidebar_resize: false,
             tree_drag: None,
             tab_drag: None,
+            tab_slides: crate::tabslide::TabSlides::default(),
+            tab_dx: Vec::new(),
             docs: None,
             doc_theme: doc_theme(&self.config.palette),
             doc_colors: doc_colors(&self.config.palette),
@@ -2273,6 +2281,50 @@ impl Win {
 
     /// Called before the event loop sleeps: redraws Maō when his frame is due,
     /// and returns when to wake up for the next one (`None` = no timer).
+    /// A dragged tab was released: it glides from under the pointer into
+    /// its slot.
+    fn drop_tab(&mut self, drag: &TabDrag) {
+        if !drag.active {
+            return;
+        }
+        let tabs = &self.layout.tabs;
+        if let (Some(slot), Some(tab)) = (tabs.get(drag.index), self.ws.tabs.get(drag.index)) {
+            let left = crate::workspace::lifted_left(tabs, slot.w, self.cursor.x as f32, drag.grab);
+            self.tab_slides.place(tab.id, left - slot.x, Instant::now());
+        }
+        self.window.request_redraw();
+    }
+
+    /// Frames for sliding tabs; a wake-up only while one moves.
+    fn tabs_tick(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        if self.tab_slides.tick(now) {
+            self.window.request_redraw();
+        }
+        (!self.tab_slides.is_empty()).then(|| now + crate::tabslide::STEP)
+    }
+
+    /// Where each tab is drawn this frame: its slot's offset (`tab_dx`) and,
+    /// while dragged, the lifted tab's slot and left edge.
+    fn tab_motion(&mut self) -> Option<(usize, f32)> {
+        let now = Instant::now();
+        self.tab_dx.clear();
+        if !self.tab_slides.is_empty() {
+            let slides = &self.tab_slides;
+            self.tab_dx
+                .extend(self.ws.tabs.iter().map(|t| slides.offset(t.id, now)));
+        }
+        let drag = self.tab_drag.as_ref().filter(|d| d.active)?;
+        let slot = self.layout.tabs.get(drag.index)?;
+        let left = crate::workspace::lifted_left(
+            &self.layout.tabs,
+            slot.w,
+            self.cursor.x as f32,
+            drag.grab,
+        );
+        Some((drag.index, left))
+    }
+
     fn mascot_tick(&mut self) -> Option<Instant> {
         let now = Instant::now();
         let gone = self.mascot.update(now);
@@ -2821,14 +2873,30 @@ impl Win {
                 let moved = (pos.x - drag.start.x).hypot(pos.y - drag.start.y);
                 drag.active = moved > f64::from(6.0 * self.scale);
             }
-            if drag.active {
-                let to = crate::workspace::drag_step(&self.layout.tabs, drag.index, pos.x as f32);
-                if to != drag.index {
+            if drag.active
+                && let Some(slot) = self.layout.tabs.get(drag.index)
+            {
+                let tabs = &self.layout.tabs;
+                let left = crate::workspace::lifted_left(tabs, slot.w, pos.x as f32, drag.grab);
+                let now = Instant::now();
+                // A fast drag can pass several tabs in one move; each passed
+                // tab slides from its old slot to the one the dragged tab left.
+                for _ in 0..tabs.len() {
+                    let to = crate::workspace::drag_step(tabs, drag.index, left);
+                    if to == drag.index {
+                        break;
+                    }
+                    if let (Some(tab), Some(a), Some(b)) =
+                        (self.ws.tabs.get(to), tabs.get(to), tabs.get(drag.index))
+                    {
+                        self.tab_slides.start(tab.id, a.x - b.x, now);
+                    }
+                    // Tabs are equal width: same rects, new order.
                     self.ws.move_tab(drag.index, to);
                     drag.index = to;
-                    // Tabs are equal width: same rects, new order.
-                    self.window.request_redraw();
                 }
+                // The lifted tab follows the pointer.
+                self.window.request_redraw();
             }
             return;
         }
@@ -2896,7 +2964,9 @@ impl Win {
         if state == ElementState::Released {
             self.slider_drag = None;
             self.drag = None;
-            self.tab_drag = None;
+            if let Some(drag) = self.tab_drag.take() {
+                self.drop_tab(&drag);
+            }
             self.sidebar_resize = false;
             if let Some(drag) = self.tree_drag.take() {
                 if drag.active {
@@ -3129,9 +3199,15 @@ impl Win {
             }
             (Hit::Tab(i), MouseButton::Left) => {
                 self.activate_tab(i);
+                let grab = self
+                    .layout
+                    .tabs
+                    .get(i)
+                    .map_or(0.0, |r| self.cursor.x as f32 - r.x);
                 self.tab_drag = Some(TabDrag {
                     index: i,
                     start: self.cursor,
+                    grab,
                     active: false,
                 });
             }
@@ -3866,6 +3942,7 @@ impl Win {
                 });
             }
         }
+        let lifted_tab = self.tab_motion();
         let drag_label = self.tree_drag.as_ref().filter(|d| d.active).map(|d| {
             d.path.file_name().map_or_else(
                 || d.path.display().to_string(),
@@ -3931,6 +4008,8 @@ impl Win {
                 drag: drag_label
                     .as_deref()
                     .map(|l| (l, self.cursor.x as f32, self.cursor.y as f32)),
+                tab_dx: &self.tab_dx,
+                lifted_tab,
             },
         );
         self.renderer
@@ -4083,8 +4162,10 @@ impl ApplicationHandler<UserEvent> for App {
             let docs = w.docs_tick();
             let remote = w.remote_tick();
             let resize = w.resize_tick();
+            let tabs = w.tabs_tick();
             mascot
                 .into_iter()
+                .chain(tabs)
                 .chain(pending)
                 .chain(docs)
                 .chain(remote)

@@ -1000,6 +1000,10 @@ pub struct DrawState<'a> {
     pub context: Option<&'a ContextMenu>,
     /// Entry being dragged from the tree, and the pointer position.
     pub drag: Option<(&'a str, f32, f32)>,
+    /// Per-slot horizontal offset of sliding tabs (empty: none slides).
+    pub tab_dx: &'a [f32],
+    /// The tab being dragged (its slot) and the left edge it is drawn at.
+    pub lifted_tab: Option<(usize, f32)>,
     pub layout: &'a Layout,
     pub metrics: &'a Metrics,
     pub colors: &'a Colors,
@@ -1432,80 +1436,113 @@ pub(crate) fn text(
     }
 }
 
+/// One tab, drawn `dx` pixels away from its slot `i`. A lifted (dragged) tab
+/// gets an outline so it reads as picked up over the bar.
+fn draw_tab(ui: &mut UiFrame, s: &DrawState<'_>, i: usize, dx: f32, lifted: bool) {
+    let (l, m, c, ws) = (s.layout, s.metrics, s.colors, s.workspace);
+    let (Some(tab), Some(slot), Some(close)) = (ws.tabs.get(i), l.tabs.get(i), l.closes.get(i))
+    else {
+        return;
+    };
+    let r = Rect::new(slot.x + dx, slot.y, slot.w, slot.h);
+    let close = Rect::new(close.x + dx, close.y, close.w, close.h);
+    let active = i == ws.active;
+    let hovered = !lifted && matches!(s.hover, Hit::Tab(h) | Hit::CloseTab(h) if *h == i);
+    if lifted {
+        let b = m.px(1.0);
+        ui.rect(r.x - b, r.y, r.w + 2.0 * b, r.h, c.divider);
+        ui.rect(r.x, r.y, r.w, r.h, if active { c.bg } else { c.raised });
+        ui.rect(r.x, r.y, r.w, m.px(2.0), c.accent);
+    } else if active {
+        ui.rect(r.x, r.y, r.w, r.h, c.bg);
+        ui.rect(r.x, r.y, r.w, m.px(2.0), c.accent);
+    } else if hovered {
+        ui.rect(r.x, r.y, r.w, r.h, c.hover);
+    } else if i + 1 != ws.active && i + 1 < ws.tabs.len() {
+        // Thin separator between two inactive tabs.
+        let h = (r.h * 0.45).round();
+        ui.rect(
+            r.right() - m.gap,
+            r.y + (r.h - h) / 2.0,
+            m.gap,
+            h,
+            c.divider,
+        );
+    }
+
+    let title = ws.pane_name(tab.focused);
+    let pad = m.px(14.0);
+    let mut text_x = r.x + pad;
+    if tab.activity && !active {
+        let d = m.px(6.0);
+        ui.rect(r.x + pad, r.y + (r.h - d) / 2.0, d, d, c.accent);
+        text_x += d + m.px(8.0);
+    }
+    let label = if tab.zoomed.is_some() {
+        format!("{title} (max)")
+    } else if tab.tree.len() > 1 {
+        format!("{title} +{}", tab.tree.len() - 1)
+    } else {
+        title.clone()
+    };
+    let text_w = (close.x - text_x).max(0.0);
+    let color = if active || lifted { c.fg } else { c.dim };
+    ui.texts.push(text(
+        KEY_TAB_TITLE | tab.id,
+        label,
+        Rect::new(text_x, r.y, text_w, r.h),
+        m.ui_text,
+        color,
+        Align::Left,
+    ));
+
+    if active || hovered {
+        let close_hovered = !lifted && *s.hover == Hit::CloseTab(i);
+        if close_hovered {
+            let d = m.px(20.0);
+            ui.rect(
+                close.x + (close.w - d) / 2.0,
+                close.y + (close.h - d) / 2.0,
+                d,
+                d,
+                c.hover,
+            );
+        }
+        ui.texts.push(text(
+            KEY_TAB_CLOSE | i as u64,
+            "×",
+            close,
+            m.ui_text * 1.2,
+            if close_hovered { c.fg } else { c.dim },
+            Align::Center,
+        ));
+    }
+}
+
 fn draw_tab_bar(ui: &mut UiFrame, s: &DrawState<'_>) {
     let (l, m, c, ws) = (s.layout, s.metrics, s.colors, s.workspace);
     let bar = l.tab_bar;
     ui.rect(bar.x, bar.y, bar.w, bar.h, c.chrome);
 
-    for (i, tab) in ws.tabs.iter().enumerate() {
-        let r = l.tabs[i];
-        let active = i == ws.active;
-        let hovered = matches!(s.hover, Hit::Tab(h) | Hit::CloseTab(h) if *h == i);
-        if active {
-            ui.rect(r.x, r.y, r.w, r.h, c.bg);
-            ui.rect(r.x, r.y, r.w, m.px(2.0), c.accent);
-        } else if hovered {
-            ui.rect(r.x, r.y, r.w, r.h, c.hover);
-        } else if i + 1 != ws.active && i + 1 < ws.tabs.len() {
-            // Thin separator between two inactive tabs.
-            let h = (r.h * 0.45).round();
-            ui.rect(
-                r.right() - m.gap,
-                r.y + (r.h - h) / 2.0,
-                m.gap,
-                h,
-                c.divider,
-            );
+    let count = ws.tabs.len().min(l.tabs.len());
+    let lifted = s.lifted_tab.filter(|(i, _)| *i < count);
+    for i in 0..count {
+        if lifted.is_some_and(|(li, _)| li == i) {
+            // Its slot stays empty; the tab is drawn on top, under the pointer.
+            continue;
         }
-
-        let title = ws.pane_name(tab.focused);
-        let pad = m.px(14.0);
-        let mut text_x = r.x + pad;
-        if tab.activity && !active {
-            let d = m.px(6.0);
-            ui.rect(r.x + pad, r.y + (r.h - d) / 2.0, d, d, c.accent);
-            text_x += d + m.px(8.0);
-        }
-        let label = if tab.zoomed.is_some() {
-            format!("{title} (max)")
-        } else if tab.tree.len() > 1 {
-            format!("{title} +{}", tab.tree.len() - 1)
+        let dx = s.tab_dx.get(i).copied().unwrap_or(0.0);
+        // The active tab gliding home after a drop passes over its
+        // neighbors: on top, so their titles don't show through it.
+        let layer = if i == ws.active && dx != 0.0 {
+            ui.top()
         } else {
-            title.clone()
+            &mut *ui
         };
-        let text_w = (l.closes[i].x - text_x).max(0.0);
-        let color = if active { c.fg } else { c.dim };
-        ui.texts.push(text(
-            KEY_TAB_TITLE | tab.id,
-            label,
-            Rect::new(text_x, r.y, text_w, r.h),
-            m.ui_text,
-            color,
-            Align::Left,
-        ));
-
-        if active || hovered {
-            let close = l.closes[i];
-            let close_hovered = *s.hover == Hit::CloseTab(i);
-            if close_hovered {
-                let d = m.px(20.0);
-                ui.rect(
-                    close.x + (close.w - d) / 2.0,
-                    close.y + (close.h - d) / 2.0,
-                    d,
-                    d,
-                    c.hover,
-                );
-            }
-            ui.texts.push(text(
-                KEY_TAB_CLOSE | i as u64,
-                "×",
-                close,
-                m.ui_text * 1.2,
-                if close_hovered { c.fg } else { c.dim },
-                Align::Center,
-            ));
-        }
+        draw_tab(layer, s, i, dx, false);
+    }
+    if let Some((i, left)) = lifted {
+        draw_tab(ui.top(), s, i, left - l.tabs[i].x, true);
     }
 
     if *s.hover == Hit::NewTab {

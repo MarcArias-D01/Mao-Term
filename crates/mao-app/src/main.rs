@@ -16,6 +16,7 @@ mod platform;
 mod remote;
 mod settings;
 mod sidebar;
+mod tabslide;
 mod workspace;
 
 use std::ffi::OsString;
