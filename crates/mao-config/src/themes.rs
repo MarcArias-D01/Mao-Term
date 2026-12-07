@@ -194,9 +194,21 @@ fn slug(name: &str) -> String {
     let out = out.trim_end_matches('-');
     if out.is_empty() {
         "theme".to_owned()
+    } else if is_reserved_on_windows(out) {
+        // `con.toml` is a device on Windows, not a file; the folder may sync.
+        format!("{out}-theme")
     } else {
         out.to_owned()
     }
+}
+
+/// DOS device names Windows will not use as file names (any extension).
+fn is_reserved_on_windows(stem: &str) -> bool {
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|p| {
+            stem.strip_prefix(p)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 /// Writes a new theme `name` with `colors` into `dir` as `<slug>.toml`
@@ -317,6 +329,18 @@ mod tests {
         let other = create(&dir, "Mi tema 1", &colors).unwrap();
         assert_eq!(other.file_name().unwrap(), "mi-tema-1-2.toml");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slug_avoids_windows_device_names() {
+        assert_eq!(slug("Con"), "con-theme");
+        assert_eq!(slug("NUL"), "nul-theme");
+        assert_eq!(slug("com1"), "com1-theme");
+        assert_eq!(slug("LPT9"), "lpt9-theme");
+        assert_eq!(slug("com0"), "com0");
+        assert_eq!(slug("com10"), "com10");
+        assert_eq!(slug("console"), "console");
+        assert_eq!(slug("Con Air"), "con-air");
     }
 
     fn find_builtin(name: &str) -> Theme {

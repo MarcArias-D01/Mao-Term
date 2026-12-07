@@ -159,6 +159,13 @@ impl Palette {
         }
     }
 
+    /// Changes the theme Esc restores (the config file changed meanwhile).
+    pub fn set_original_theme(&mut self, name: &str) {
+        if let Mode::Themes { original, .. } = &mut self.mode {
+            name.clone_into(original);
+        }
+    }
+
     pub fn label(&self, item: Item) -> &str {
         match item {
             Item::Action(a) => a.name(),
@@ -318,8 +325,14 @@ mod tests {
     #[test]
     fn theme_mode_starts_on_current() {
         let themes = mao_config::themes::builtin();
-        let p = Palette::themes(themes, "Nord");
+        let mut p = Palette::themes(themes, "Nord");
         assert_eq!(p.selected_item().map(|i| p.label(i)), Some("Nord"));
         assert_eq!(p.original_theme(), Some("Nord"));
+        p.set_original_theme("Dracula");
+        assert_eq!(p.original_theme(), Some("Dracula"));
+        // Other modes have no original theme to change.
+        let mut c = Palette::new();
+        c.set_original_theme("Dracula");
+        assert_eq!(c.original_theme(), None);
     }
 }

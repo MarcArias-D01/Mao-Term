@@ -103,7 +103,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
-        let _w = ConfigWatcher::start(dir.clone(), move |c| {
+        let watcher = ConfigWatcher::start(dir.clone(), move |c| {
             sink.lock()
                 .expect("invariant: lock not poisoned")
                 .push(c.map(|c| c.window.opacity).map_err(|e| e.to_string()));
@@ -131,6 +131,8 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+        // Stop watching first: Windows cannot delete a watched folder.
+        drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

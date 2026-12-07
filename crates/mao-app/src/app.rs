@@ -4261,7 +4261,7 @@ impl App {
     /// the next start. `read_at` is when the file was read: a read older than
     /// our own last save is stale (the save will trigger another reload).
     fn on_config_reloaded(&mut self, loaded: Result<Config, String>, read_at: Instant) {
-        let new = match loaded {
+        let mut new = match loaded {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(
@@ -4270,7 +4270,11 @@ impl App {
                 return;
             }
         };
-        if self.config_saved_at.is_some_and(|saved| read_at < saved) || new == self.config {
+        if self.config_saved_at.is_some_and(|saved| read_at < saved) {
+            return;
+        }
+        keep_theme_preview(self.win.as_mut(), &self.config, &mut new);
+        if new == self.config {
             return;
         }
         tracing::info!("config.toml changed, applying it");
@@ -4404,6 +4408,22 @@ fn apply_change(
             None
         }
     }
+}
+
+/// While the theme picker previews a theme, a reload keeps the preview on
+/// screen: the file's theme becomes the one Esc goes back to instead.
+fn keep_theme_preview(w: Option<&mut Win>, current: &Config, new: &mut Config) {
+    let Some(palette) = w.and_then(|w| w.palette.as_mut()) else {
+        return;
+    };
+    if palette.original_theme().is_none() {
+        return;
+    }
+    if let Some(name) = new.theme_name() {
+        palette.set_original_theme(name);
+    }
+    new.theme = current.theme.clone();
+    new.palette = current.palette.clone();
 }
 
 /// The live-applicable differences between two configs, as settings changes.
