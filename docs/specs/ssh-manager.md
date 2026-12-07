@@ -60,7 +60,11 @@ you edit in a Mao-Term document tab, so everything keeps working with `ssh` anyw
   (max 2 s): prompt themes redraw right after showing it, and typing into that redraw garbles the
   echoed line. Without shell integration or with the editor off, it is typed straight into the shell.
   On Linux/macOS the command also carries the shared-login options (`[ssh] reuse_login`, see
-  [remote-sessions](remote-sessions.md)), so the panels don't log in again.
+  [remote-sessions](remote-sessions.md)), so the panels don't log in again. It also carries
+  keepalive options (`[ssh] keepalive = 30` → `-o ServerAliveInterval=30 -o ServerAliveCountMax=4`;
+  `0` = none), so a session that prints nothing for minutes (an agent thinking) is not dropped by a
+  NAT, VPN or firewall. Command-line options win over `~/.ssh/config`, so a user who tunes it per
+  host there sets `keepalive = 0`.
 - Right click: *Connect*, *Connect in split right*, *Copy ssh command*, *Edit in SSH config* (opens
   the file that defines the host; jumping to its `Host` line comes with [document-editing](document-editing.md)).
 - Type-ahead filters the list.

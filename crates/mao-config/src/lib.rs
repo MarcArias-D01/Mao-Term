@@ -241,11 +241,34 @@ pub struct SshConfig {
     /// password or 2FA only once. Adds `-o Control…` options to the `ssh`
     /// command it types. No effect on Windows (OpenSSH there can't share).
     pub reuse_login: bool,
+    /// Seconds between keepalive messages on the connections Mao-Term opens
+    /// (`ServerAliveInterval`), so an idle session (a long-thinking agent) is
+    /// not dropped by a NAT or firewall. 0 leaves it to `~/.ssh/config`.
+    pub keepalive: u32,
 }
 
 impl Default for SshConfig {
     fn default() -> Self {
-        Self { reuse_login: true }
+        Self {
+            reuse_login: true,
+            keepalive: 30,
+        }
+    }
+}
+
+impl SshConfig {
+    /// `ssh` options for [`Self::keepalive`]: gives up after ~4 unanswered
+    /// messages, so a dead link ends the session instead of freezing it.
+    pub fn keepalive_options(&self) -> Vec<String> {
+        if self.keepalive == 0 {
+            return Vec::new();
+        }
+        vec![
+            "-o".to_owned(),
+            format!("ServerAliveInterval={}", self.keepalive),
+            "-o".to_owned(),
+            "ServerAliveCountMax=4".to_owned(),
+        ]
     }
 }
 
@@ -503,6 +526,7 @@ pub const CONFIG_TEMPLATE: &str = r##"# Mao-Term configuration. Every value belo
 
 # [ssh]
 # reuse_login = true          # Linux: panels reuse the login of connections Mao-Term opens
+# keepalive = 30              # seconds between keepalives (idle sessions survive); 0 = ~/.ssh/config decides
 
 # [mascot]
 # enabled = true              # Maō peeks out when a long command finishes
@@ -612,6 +636,22 @@ cursor = \"#ff0000\"",
     #[test]
     fn unknown_keys_are_rejected() {
         assert!(Config::from_toml("[font]\nsise = 12.0").is_err());
+    }
+
+    #[test]
+    fn ssh_keepalive_options() {
+        let mut ssh = SshConfig::default();
+        assert_eq!(
+            ssh.keepalive_options(),
+            [
+                "-o",
+                "ServerAliveInterval=30",
+                "-o",
+                "ServerAliveCountMax=4"
+            ]
+        );
+        ssh.keepalive = 0;
+        assert!(ssh.keepalive_options().is_empty());
     }
 
     #[test]

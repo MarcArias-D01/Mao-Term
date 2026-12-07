@@ -687,7 +687,7 @@ impl Win {
             command.push_str(" -F ");
             command.push_str(&mao_complete::Quoting::Posix.quote(&file.display().to_string()));
         }
-        for opt in &shared {
+        for opt in shared.iter().chain(&config.ssh.keepalive_options()) {
             command.push(' ');
             command.push_str(&mao_complete::Quoting::Posix.quote(opt));
         }
